@@ -57,7 +57,40 @@ type Manifest struct {
 	Capabilities []string `json:"capabilities"`
 	// Fields 是插件自己定义的配置项，安装后在设置里按它渲染成表单。
 	Fields []Field `json:"config"`
+	// Contributes 是插件往平台已有页面里插的块（插槽 v1）。
+	Contributes []Contribution `json:"contributes"`
 }
+
+// 插槽 v1 只开两个位置：全局面板的 KPI 卡、模型详情页底部的区块。
+// 平台自己知道这两个位置怎么排版，插件只声明「放什么、叫什么、数据从哪个动作取」。
+const (
+	SlotDashboardCard = "dashboard.card"
+	SlotModelSection  = "model.section"
+)
+
+// 插槽的内容形态：一个数字、一张键值表，或一段文本。
+const (
+	SlotTypeMetric = "metric"
+	SlotTypeKV     = "kv"
+	SlotTypeText   = "text"
+)
+
+// Contribution 是一条插槽声明（清单里的 contributes 数组元素）。
+type Contribution struct {
+	Slot string `json:"slot"`
+	Type string `json:"type"`
+	// Title 是区块标题；太长会截断，空标题的整条丢弃。
+	Title string `json:"title"`
+	// Op 是取数据时调用的动作名，必须已在 capabilities 里声明。
+	Op    string   `json:"op"`
+	Field string   `json:"field"`
+	Items []string `json:"items,omitempty"`
+	Unit  string   `json:"unit,omitempty"`
+}
+
+// slotMaxPerPlugin 是每个插件在每个位置最多能声明几块：
+// 全局面板一个插件只给一张卡，模型详情最多两块，免得一个插件把页面填满。
+var slotMaxPerPlugin = map[string]int{SlotDashboardCard: 1, SlotModelSection: 2}
 
 // ManifestUI 是清单里的界面声明。
 type ManifestUI struct {
@@ -167,6 +200,74 @@ func (m *Manifest) normalize() {
 		fields = append(fields, f)
 	}
 	m.Fields = fields
+	m.Contributes = normalizeContributes(m.Contributes, m.Capabilities)
+}
+
+// normalizeContributes 逐条校验插槽声明，不合格的单条丢弃。
+//
+// 这里只做「静默丢弃」：一条插槽写错不该让整个插件装不上，
+// 用户装的东西还能用，只是少了一块内容。理由留在代码里，不铺到界面上。
+func normalizeContributes(in []Contribution, caps []string) []Contribution {
+	if len(in) == 0 {
+		return nil
+	}
+	declared := map[string]bool{}
+	for _, c := range caps {
+		if c = strings.ToLower(strings.TrimSpace(c)); c != "" {
+			declared[c] = true
+		}
+	}
+	used := map[string]int{}
+	out := make([]Contribution, 0, len(in))
+	for _, c := range in {
+		c.Slot = strings.ToLower(strings.TrimSpace(c.Slot))
+		c.Type = strings.ToLower(strings.TrimSpace(c.Type))
+		c.Title = strings.TrimSpace(c.Title)
+		c.Op = strings.ToLower(strings.TrimSpace(c.Op))
+		c.Field = strings.TrimSpace(c.Field)
+		c.Unit = strings.TrimSpace(c.Unit)
+		max, ok := slotMaxPerPlugin[c.Slot]
+		if !ok || used[c.Slot] >= max {
+			continue
+		}
+		// 动作必须在 capabilities 里声明过：平台只调它认识的能力，不替插件猜。
+		if c.Op == "" || !declared[c.Op] {
+			continue
+		}
+		switch c.Type {
+		case SlotTypeMetric:
+			if c.Field == "" {
+				continue
+			}
+		case SlotTypeKV:
+			items := make([]string, 0, len(c.Items))
+			for _, it := range c.Items {
+				if it = strings.TrimSpace(it); it != "" {
+					items = append(items, it)
+				}
+			}
+			if len(items) == 0 {
+				continue
+			}
+			c.Items = items
+		case SlotTypeText:
+			// 文本块不需要额外字段。
+		default:
+			continue
+		}
+		if c.Title == "" {
+			continue
+		}
+		if runes := []rune(c.Title); len(runes) > 12 {
+			c.Title = string(runes[:12])
+		}
+		used[c.Slot]++
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Validate 检查清单是否可用。失败就是「这个包不能装」，不做部分接受。

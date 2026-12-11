@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"unionstudio-engine/internal/hub"
@@ -43,6 +44,8 @@ type probeSource struct {
 	file       string
 	dest       string
 	badDest    string
+	// slow 是 stats 动作的故意延迟：用来验收「单块超时」这条。
+	slow time.Duration
 }
 
 func newProbe() *probeSource {
@@ -51,6 +54,12 @@ func newProbe() *probeSource {
 			return v
 		}
 		return def
+	}
+	slow := time.Duration(0)
+	if v := os.Getenv("HUB_CFG_PROBE_SLOW_MS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			slow = time.Duration(n) * time.Millisecond
+		}
 	}
 	return &probeSource{
 		url:        os.Getenv("HUB_CFG_PROBE_URL"),
@@ -61,6 +70,7 @@ func newProbe() *probeSource {
 		file:       get("PROBE_FILE", "probe.txt"),
 		dest:       get("PROBE_DEST", "a-b/probe.txt"),
 		badDest:    get("PROBE_BAD_DEST", "../escape.txt"),
+		slow:       slow,
 	}
 }
 
@@ -93,29 +103,77 @@ func (p *probeSource) Resolve(context.Context, string, string) (hub.Link, error)
 
 // OpCaps 只声明 probe 自己那一个动作，不声明 bulk：
 // 平台据此不给「全部下载」入口，这正是这条能力协商的验收点。
-func (p *probeSource) OpCaps() []string { return []string{"probe"} }
+//
+// stats / inspect 是插槽用的动作：声明了它们，清单里的 contributes 才站得住。
+func (p *probeSource) OpCaps() []string { return []string{"probe", "stats", "inspect"} }
 
 // ---- HostCarrier 实现：平台把宿主通道注进来 ----
 
 func (p *probeSource) SetHostClient(c *hub.HostClient) { p.client = c }
 
-// ---- OpHandler 实现：probe 动作走宿主通道做一轮自检 ----
+// ---- OpHandler 实现 ----
 
-func (p *probeSource) HandleOp(_ context.Context, op string, _ map[string]any) (hub.PluginResp, bool) {
-	if op != "probe" {
-		return hub.PluginResp{}, false
+func (p *probeSource) HandleOp(ctx context.Context, op string, args map[string]any) (hub.PluginResp, bool) {
+	switch op {
+	case "probe":
+		return p.runProbeOp(), true
+	case "stats":
+		return p.runStatsOp(), true
+	case "inspect":
+		return p.runInspectOp(args), true
 	}
+	return hub.PluginResp{}, false
+}
+
+// opData 把一份数据封成成功响应；序列化不该失败，失败也按失败响应回去。
+func opData(v map[string]any) hub.PluginResp {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return hub.OpFail(err.Error())
+	}
+	return hub.OpOKData(b)
+}
+
+// runStatsOp 给全局面板的卡片用：一个数字加一个单位。
+// 配置了 PROBE_SLOW_MS 就故意拖一下，用来验收「单块超时显示不可用，其余块照常」。
+func (p *probeSource) runStatsOp() hub.PluginResp {
+	if p.slow > 0 {
+		time.Sleep(p.slow)
+	}
+	return opData(map[string]any{"loaded": 3})
+}
+
+// runInspectOp 给模型详情页的区块用：键值表，故意包含一个不存在的字段（缺值应显示「—」）
+// 和一个 HTML 片段（应按字面量显示），另外把平台注入的对象原样回报，用来核对注入。
+func (p *probeSource) runInspectOp(args map[string]any) hub.PluginResp {
+	get := func(k string) string {
+		if v, ok := args[k].(string); ok {
+			return v
+		}
+		return ""
+	}
+	return opData(map[string]any{
+		"arch":     "probe-arch",
+		"quant":    "probe-quant",
+		"raw":      "<b>x</b>",
+		"model":    get("model"),
+		"instance": get("instance"),
+		"slot":     get("slot"),
+	})
+}
+
+// runProbeOp 是原来那条自检：先确认宿主通道在，再走一遍 7 步并把报告落盘。
+func (p *probeSource) runProbeOp() hub.PluginResp {
 	if p.client == nil {
-		return hub.OpFail("宿主通道没有注入"), true
+		return hub.OpFail("宿主通道没有注入")
 	}
-
 	report := p.runProbe()
 
 	// 报告先在内存里累积，最后一次写入；落盘失败也把错误带进响应，不 panic。
 	if p.reportPath != "" {
 		b, err := json.Marshal(report)
 		if err != nil {
-			return hub.OpFail("报告不是合法 JSON：" + err.Error()), true
+			return hub.OpFail("报告不是合法 JSON：" + err.Error())
 		}
 		if err := os.WriteFile(p.reportPath, b, 0o644); err != nil {
 			report["err"] = "写报告失败：" + err.Error()
@@ -124,9 +182,9 @@ func (p *probeSource) HandleOp(_ context.Context, op string, _ map[string]any) (
 
 	b, err := json.Marshal(report)
 	if err != nil {
-		return hub.OpFail(err.Error()), true
+		return hub.OpFail(err.Error())
 	}
-	return hub.OpOKData(b), true
+	return hub.OpOKData(b)
 }
 
 // runProbe 按顺序走完 7 步自检，每步结果写进报告；通道出错不中断，把错误记进对应字段。

@@ -68,6 +68,9 @@ type SourceInfo struct {
 	Capable    []string `json:"capable"`
 	Offline    bool     `json:"offline"`
 	OfflineMsg string   `json:"offline_msg,omitempty"`
+	// Contributes 是插件往平台页面里插的块；没有就不出现这个字段，
+	// 界面据此决定要不要为它建容器（没有就不建，DOM 与之前一致）。
+	Contributes []Contribution `json:"contributes,omitempty"`
 	// Error 只在插件加载失败时出现，说明改哪一行配置能修好。
 	Error string `json:"error,omitempty"`
 }

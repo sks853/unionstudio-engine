@@ -377,6 +377,10 @@
   .preset-tbl td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
   .preset-tbl tr:last-child td{border-bottom:0}
   .preset-tbl button.sm{padding:2px 9px;font-size:11px}
+  /* 插件插槽：只有插件声明过才会出现，没装插件时这些类名一个都不在页面上 */
+  .stat .v.na{font-size:15px;font-weight:600;color:var(--dim)}
+  .slot-txt{font-size:12.5px;line-height:1.6;color:var(--text);white-space:pre-wrap;word-break:break-word}
+  .slot-na{font-size:12.5px;color:var(--dim)}
 
   #toasts{position:fixed;right:18px;bottom:18px;display:grid;gap:8px;z-index:80}
   .toast{background:#151e2b;border:1px solid var(--line2);border-left:3px solid var(--accent);
@@ -3942,6 +3946,212 @@ async function renderModelPage(path){
     </div>`;
 
   body.innerHTML = `<div class="mdl">${head}${instTable}${specs}${presetHTML}</div>`;
+  // 详情页底部留给插件：没有插件声明这一块时这里什么都不做，DOM 与之前一致。
+  renderModelSlots(path);
+}
+
+/* ---------- 插件插槽 ----------
+   插件往已有页面里插一块，平台决定排版。平台只认两件事：清单里的声明，
+   和插件自己声明过的动作。没有插件声明时，两处都不建任何节点。 */
+
+const SLOT_MAX = {"dashboard.card": 3, "model.section": 4};
+const slotCache = new Map();
+
+// slotDecls 按位置收集声明：每个插件在一个位置有几块上限，全局再封一次顶。
+function slotDecls(slot){
+  const per = slot === "dashboard.card" ? 1 : 2;
+  const cap = SLOT_MAX[slot] || 0;
+  const out = [];
+  for(const s of (hubSources || [])){
+    if(!s || !s.loaded || s.error) continue;
+    let n = 0;
+    for(const c of (s.contributes || [])){
+      if(!c || c.slot !== slot || n >= per) continue;
+      out.push({src: s, c});
+      n++;
+      if(out.length >= cap) return out;
+    }
+  }
+  return out;
+}
+
+function slotSig(list){
+  return list.map(d => [d.src.id, d.c.type, d.c.title, d.c.unit || "", (d.c.items || []).join(",")].join(":")).join("|");
+}
+
+// slotCall 只管一次调用：3 秒到点就放弃。这里刻意不走 api()——
+// 一次插槽超时不该被当成「后端连不上」，也不该在界面上弹任何东西。
+async function slotCall(id, body){
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 3000);
+  try {
+    const r = await fetch("/api/hub/plugins/" + encodeURIComponent(id) + "/op", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body), cache: "no-store", signal: ctl.signal
+    });
+    let j = {};
+    try { j = await r.json(); } catch(e){}
+    if(!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  } finally { clearTimeout(timer); }
+}
+
+// slotFetch 取一份插槽数据：10 秒内同样的对象直接用上次的结果，
+// 免得 6 秒轮询把同一份数据反复拉。
+async function slotFetch(d, ctx){
+  const key = [d.src.id, d.c.op, d.c.slot, ctx.model || "", ctx.instance || ""].join("|");
+  const hit = slotCache.get(key);
+  if(hit && Date.now() - hit.at < 10000) return hit;
+  let rec;
+  const args = {op: d.c.op, slot: d.c.slot};
+  // 对象由平台注入：模型与实例都取当前页面正在看的那个，插件没有别的选择。
+  if(ctx.model) args.model = ctx.model;
+  if(ctx.instance) args.instance = ctx.instance;
+  try {
+    const j = await slotCall(d.src.id, args);
+    rec = {at: Date.now(), data: (j && j.data) || {}};
+  } catch(e){
+    rec = {at: Date.now(), err: (e && e.message) || t("不可用")};
+  }
+  slotCache.set(key, rec);
+  // 缓存只留 10 秒内有用的条目：模型看得多也不会一直涨。
+  if(slotCache.size > 64){
+    for(const [k, v] of slotCache){ if(Date.now() - v.at > 10000) slotCache.delete(k); }
+  }
+  return rec;
+}
+
+// slotText 把插件返回的值变成一行字：缺失给「—」，别的按纯文本。
+function slotText(v){
+  if(v === undefined || v === null || v === "") return "—";
+  if(typeof v === "object") return Array.isArray(v) ? v.join(" · ") : "—";
+  return String(v);
+}
+
+function slotCardEl(d, key){
+  const root = document.createElement("div");
+  root.className = "stat";
+  root.dataset.slot = key;
+  const k = document.createElement("div"); k.className = "k"; k.textContent = d.c.title;
+  const v = document.createElement("div"); v.className = "v"; v.textContent = "—";
+  const s = document.createElement("div"); s.className = "s";
+  root.append(k, v, s);
+  return {root, v, s};
+}
+
+function paintMetric(n, d, rec){
+  n.v.classList.remove("na");
+  if(rec.err){
+    n.v.textContent = t("不可用");
+    n.v.classList.add("na");
+    n.s.textContent = "";
+    return;
+  }
+  n.v.textContent = slotText((rec.data || {})[d.c.field]);
+  n.s.textContent = d.c.unit || "";
+}
+
+function slotBlockEl(d, key){
+  const root = document.createElement("div");
+  root.className = "mdl-block";
+  root.dataset.slot = key;
+  const h = document.createElement("h4"); h.textContent = d.c.title;
+  const body = document.createElement("div");
+  root.append(h, body);
+  return {root, body};
+}
+
+function paintSection(n, d, rec){
+  const box = n.body;
+  box.textContent = "";
+  if(rec.err){
+    const p = document.createElement("div");
+    p.className = "slot-na";
+    p.textContent = t("不可用");
+    box.appendChild(p);
+    return;
+  }
+  const data = rec.data || {};
+  if(d.c.type === "kv"){
+    const grid = document.createElement("div");
+    grid.className = "specs";
+    (d.c.items || []).forEach(item => {
+      const row = document.createElement("div"); row.className = "spec";
+      const i = document.createElement("i"); i.textContent = item;
+      const b = document.createElement("b"); b.className = "mono"; b.textContent = slotText(data[item]);
+      row.append(i, b);
+      grid.appendChild(row);
+    });
+    box.appendChild(grid);
+    return;
+  }
+  // text：整段原文，保留换行，按纯文本放进 DOM。
+  const p = document.createElement("div");
+  p.className = "slot-txt";
+  p.textContent = slotText(data.text ?? data.value);
+  box.appendChild(p);
+}
+
+async function renderDashSlots(){
+  const box = document.querySelector("#page-dash .stats");
+  if(!box) return;
+  const list = slotDecls("dashboard.card");
+  const sig = slotSig(list);
+  if(box.dataset.slotSig !== sig){
+    // 声明变了（装/删/改插件）才重排；只是数据变了就原地改字，避免每 6 秒抖一下。
+    box.querySelectorAll("[data-slot]").forEach(el => el.remove());
+    box.dataset.slotSig = sig;
+  }
+  if(!list.length) return;
+  const nodes = list.map((d, i) => {
+    const key = "dash-" + i;
+    let n = box.querySelector('[data-slot="' + key + '"]');
+    if(!n || !n._slot){
+      const made = slotCardEl(d, key);
+      made.root._slot = made;
+      box.appendChild(made.root);
+      n = made.root;
+    }
+    return {d, n: n._slot};
+  });
+  // 并发取，各自 3 秒：一个插件慢不该拖住别的块。
+  await Promise.all(nodes.map(({d, n}) => slotFetch(d, {}).then(rec => paintMetric(n, d, rec))));
+}
+
+async function renderModelSlots(path){
+  const box = document.querySelector("#mdlBody .mdl");
+  if(!box) return;
+  const list = slotDecls("model.section");
+  const sig = slotSig(list);
+  if(box.dataset.slotSig !== sig){
+    box.querySelectorAll("[data-slot]").forEach(el => el.remove());
+    box.dataset.slotSig = sig;
+  }
+  if(!list.length) return;
+  const inst = (instances || []).find(i => i.model_path === path && i.state === "ready")
+            || (instances || []).find(i => i.model_path === path) || null;
+  const ctx = {model: path};
+  if(inst) ctx.instance = inst.id || inst.model || "";
+  const nodes = list.map((d, i) => {
+    const key = "mdl-" + i;
+    let n = box.querySelector('[data-slot="' + key + '"]');
+    if(!n || !n._slot){
+      const made = slotBlockEl(d, key);
+      made.root._slot = made;
+      box.appendChild(made.root);
+      n = made.root;
+    }
+    return {d, n: n._slot};
+  });
+  await Promise.all(nodes.map(({d, n}) => slotFetch(d, ctx).then(rec => paintSection(n, d, rec))));
+}
+
+// refreshSlots 跟着 6 秒轮询走，且只拉当前这一页用得上的插槽。
+function refreshSlots(){
+  const page = document.querySelector(".page.active");
+  if(!page) return;
+  if(page.id === "page-dash") renderDashSlots();
+  else if(page.id === "page-model" && mdlPath) renderModelSlots(mdlPath);
 }
 
 async function loadWithPreset(path, name){
@@ -4691,6 +4901,8 @@ function applyHubSources(j){
   }
   applyHubNav();
   renderHubView();
+  // 来源清单变了，插槽声明也可能变了（装上、停用、删除）：立刻对齐一次。
+  refreshSlots();
 }
 
 // hubSigOf 是「容器与来源此刻长什么样」的指纹：轮询只在它变了的时候重绘，
@@ -5607,6 +5819,8 @@ function go(page, opts){
   else { mdlPath = ""; mdlLive = ""; }   // 离开详情页就不再跟着轮询重绘
   // 进概览页顺手把模型规模刷新一遍：不点模型库也能看到总数和占用。
   if(page === "dash") refreshDashStats();
+  // 概览与详情两页的插件插槽：进来就先画一次，别等 6 秒轮询。
+  if(page === "dash" || page === "model") refreshSlots();
   if(page === "settings"){ loadDownloadDir(); loadPlugins(); }
   if(!pageLoaded[page]){
     pageLoaded[page] = true;
@@ -5654,6 +5868,8 @@ setInterval(refreshJobs, 3000);
 // 容器与来源 6 秒对一次：在别的窗口装/删插件、或者直接删掉 plugins/<id>/，
 // 界面几秒内自己跟上，不需要重启也不需要手动刷新。指纹没变就不重绘。
 setInterval(pollHubSources, 6000);
+// 插件插槽跟同一条 6 秒节奏走；函数内部只看当前这一页，别的页面不拉。
+setInterval(refreshSlots, 6000);
 // 概览页的模型规模：模型库没打开过也要有数，30 秒刷一次（内部还有节流）。
 setInterval(() => {
   const dash = document.querySelector("#page-dash");

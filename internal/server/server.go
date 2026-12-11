@@ -132,6 +132,8 @@ func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) ([]hub.So
 			spec.Kind = m.Kind
 			spec.Container = m.Container
 			spec.UIMode = m.UI.Mode
+			// 插槽声明随来源描述交给界面；界面没有这份元数据就无法插入任何东西。
+			spec.Contributes = m.Contributes
 		}
 		ps := hub.NewPluginSource(spec)
 		// 每个插件挂一条只属于自己的宿主通道：插件经它提交下载、查自己的任务，

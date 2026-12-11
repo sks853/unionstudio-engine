@@ -44,6 +44,8 @@ type PluginSpec struct {
 	Kind      string
 	Container string
 	UIMode    string
+	// Contributes 是清单里声明的插槽，原样交给界面；过滤在清单解析时已经做完。
+	Contributes []Contribution
 }
 
 // pluginReq 是写给插件的请求。
@@ -261,18 +263,24 @@ func (p *PluginSource) Info() SourceInfo {
 		uiMode = UIModeDeclarative
 	}
 	enabled := errMsg == ""
+	// 没加载起来的插件不声明插槽：不装/停了就该消失，不留空框。
+	var contribs []Contribution
+	if enabled {
+		contribs = p.spec.Contributes
+	}
 	return SourceInfo{
-		ID:         p.spec.ID,
-		Name:       name,
-		Kind:       kind,
-		Container:  container,
-		UIMode:     uiMode,
-		Enabled:    enabled,
-		Loaded:     enabled,
-		Capable:    caps,
-		Offline:    time.Now().Before(p.offlineUntil),
-		OfflineMsg: p.offlineMsg,
-		Error:      errMsg,
+		ID:          p.spec.ID,
+		Name:        name,
+		Kind:        kind,
+		Container:   container,
+		UIMode:      uiMode,
+		Enabled:     enabled,
+		Loaded:      enabled,
+		Capable:     caps,
+		Offline:     time.Now().Before(p.offlineUntil),
+		OfflineMsg:  p.offlineMsg,
+		Error:       errMsg,
+		Contributes: contribs,
 	}
 }
 
