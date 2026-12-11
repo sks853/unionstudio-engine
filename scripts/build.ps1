@@ -36,6 +36,16 @@ try {
     Copy-Item -Force "packaging/hub-modelscope/plugin.json" "$plugDir/plugin.json"
     $psize = [math]::Round((Get-Item "$plugDir/unionstudio-hub-modelscope.exe").Length / 1MB, 2)
     Write-Host "完成: $OutDir/plugins/modelscope/  ($psize MB)"
+
+    # 默认容器（模型仓库页）打成插件包：首次启动解到 plugins/hub/ 并登记。
+    # 它只有一个 plugin.json——容器只声明页面，不跑进程。
+    # 同一个 zip 也可以在设置里重新安装，删掉容器后靠它恢复。
+    $packDir = Join-Path $OutDir "packaging"
+    New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+    $coreZip = Join-Path $packDir "hub-core.zip"
+    if (Test-Path -LiteralPath $coreZip) { Remove-Item -LiteralPath $coreZip -Force }
+    Compress-Archive -Path "packaging/hub-core/*" -DestinationPath $coreZip -CompressionLevel Optimal
+    Write-Host "完成: $OutDir/packaging/hub-core.zip"
 }
 finally {
     Pop-Location

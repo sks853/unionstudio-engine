@@ -24,10 +24,13 @@ type pluginView struct {
 	Name        string `json:"name"`
 	Version     string `json:"version"`
 	Description string `json:"description"`
-	Dir         string `json:"dir"`
-	Entry       string `json:"entry"`
-	TimeoutSec  int    `json:"timeout_sec"`
-	Disabled    bool   `json:"disabled"`
+	// Kind / Container 来自清单：容器只声明页面，来源声明自己挂在哪个容器下。
+	Kind       string `json:"kind"`
+	Container  string `json:"container"`
+	Dir        string `json:"dir"`
+	Entry      string `json:"entry"`
+	TimeoutSec int    `json:"timeout_sec"`
+	Disabled   bool   `json:"disabled"`
 	// Packaged 为 false 表示这是老写法的命令式配置，没有清单也就没有参数面板。
 	Packaged bool              `json:"packaged"`
 	Loaded   bool              `json:"loaded"`
@@ -56,12 +59,18 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 	for _, it := range s.hubs.List() {
 		live[it.ID] = it
 	}
+	// 容器不在来源里（它没有进程），加载状态单独取一份。
+	containers := map[string]hub.ContainerInfo{}
+	for _, c := range s.hubs.Containers() {
+		containers[c.ID] = c
+	}
 
 	out := make([]pluginView, 0, len(cfg.HubPlugins))
 	for _, p := range cfg.HubPlugins {
 		v := pluginView{
 			ID:         p.ID,
 			Name:       p.Name,
+			Kind:       p.Kind,
 			TimeoutSec: p.TimeoutSec,
 			Disabled:   p.Disabled,
 			Dir:        p.Dir,
@@ -74,6 +83,8 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 				v.Version = m.Version
 				v.Description = m.Description
 				v.Fields = m.Fields
+				v.Kind = m.Kind
+				v.Container = m.Container
 				if v.Name == "" {
 					v.Name = m.Name
 				}
@@ -89,6 +100,9 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 		if it, ok := live[p.ID]; ok {
 			v.Loaded = it.Enabled
 			v.Error = it.Error
+		} else if c, ok := containers[p.ID]; ok {
+			v.Loaded = c.Loaded
+			v.Error = c.Error
 		} else if p.Disabled {
 			v.Error = ""
 		}
@@ -187,6 +201,7 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 				}
 				// 升级保留用户填过的配置与停用状态：换个版本不该把令牌弄丢。
 				cfg.HubPlugins[i].Dir = rel
+				cfg.HubPlugins[i].Kind = d.m.Kind
 				cfg.HubPlugins[i].Entry = d.m.Entry
 				cfg.HubPlugins[i].Command = ""
 				cfg.HubPlugins[i].Name = d.m.Name
@@ -201,6 +216,7 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 				cfg.HubPlugins = append(cfg.HubPlugins, config.HubPlugin{
 					ID:         d.m.ID,
 					Name:       d.m.Name,
+					Kind:       d.m.Kind,
 					Dir:        rel,
 					Entry:      d.m.Entry,
 					TimeoutSec: d.m.TimeoutSec,
@@ -208,8 +224,17 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 		}
-		if cfg.HubDefault == "" && len(cfg.HubPlugins) > 0 {
-			cfg.HubDefault = cfg.HubPlugins[0].ID
+		// 默认来源只能是来源，不能是容器：容器没有检索能力，指到它等于没有默认来源。
+		if cfg.HubDefault == "" {
+			for _, d := range done {
+				if d.m.Kind == hub.KindRepoSource {
+					cfg.HubDefault = d.m.ID
+					break
+				}
+			}
+			if cfg.HubDefault == "" && len(cfg.HubPlugins) > 0 {
+				cfg.HubDefault = cfg.HubPlugins[0].ID
+			}
 		}
 		if _, err := s.applyConfig(cfg); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())

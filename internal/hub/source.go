@@ -52,10 +52,19 @@ type Detailer interface {
 
 // SourceInfo 是给界面看的来源描述，不含任何实现细节。
 type SourceInfo struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Kind       string   `json:"kind"` // builtin | plugin
-	Enabled    bool     `json:"enabled"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Kind 是插件在清单里声明的角色。v2 起来源一律由插件提供，
+	// 所以这里报的是清单里的 kind（repo-source / app），不再是 builtin|plugin。
+	Kind string `json:"kind"`
+	// Container 是这个来源挂到哪个容器下；容器缺失或没加载时，
+	// 界面不渲染它，但设置页照常列出、参数照常可改。
+	Container string `json:"container"`
+	// UIMode 是清单里的 ui.mode；本期只有 declarative 会真正加载。
+	UIMode  string `json:"ui_mode"`
+	Enabled bool   `json:"enabled"`
+	// Loaded 与 Enabled 同值：给界面一个统一说法，容器那边也用 loaded。
+	Loaded     bool     `json:"loaded"`
 	Capable    []string `json:"capable"`
 	Offline    bool     `json:"offline"`
 	OfflineMsg string   `json:"offline_msg,omitempty"`

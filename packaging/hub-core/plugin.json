@@ -1,0 +1,7 @@
+{
+  "id": "hub",
+  "name": "模型仓库",
+  "version": "1.0.0",
+  "kind": "repo-container",
+  "ui": { "mode": "declarative", "layout": "hub" }
+}

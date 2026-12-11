@@ -64,7 +64,8 @@ func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit
 	dl := hub.NewDownloads(2)
 	dl.SetRootDir(downloadRoot(cfg))
 	reg := hub.NewRegistry()
-	reg.Replace(buildSources(cfg, filepath.Dir(cfgPath), dl), cfg.HubDefault)
+	srcs, containers := buildSources(cfg, filepath.Dir(cfgPath), dl)
+	reg.Replace(srcs, containers, cfg.HubDefault)
 	return &Server{
 		cfgPath: cfgPath,
 		version: version,
@@ -81,11 +82,38 @@ func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit
 	}
 }
 
-// buildSources 组装来源列表：全部来自配置里的插件，没有内置特权来源。
+// buildSources 组装来源与容器：全部来自配置里的插件，没有内置特权来源。
 // 停用的插件不加载；探测失败不摘掉它，界面上能看到「哪条配置没加载起来」，改完保存即可生效。
-func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) []hub.Source {
+//
+// 容器（kind=repo-container）只读清单、不起进程：它只决定界面上有没有那一页，
+// 所以这里单独返回一份描述，和来源一起交给注册表，一次配置变更两边同时生效。
+func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) ([]hub.Source, []hub.ContainerInfo) {
 	srcs := make([]hub.Source, 0, len(cfg.HubPlugins))
+	containers := make([]hub.ContainerInfo, 0, 1)
 	for _, p := range cfg.HubPlugins {
+		dir := packDir(p, cfgDir)
+		// 先读清单判断角色。清单读不出来时退回配置里记着的 kind（安装/种子时写过），
+		// 这样「装了容器又删掉 plugins/hub」也能报成「容器没加载」，
+		// 而不是凭空多出一个加载失败的来源。
+		var m hub.Manifest
+		var mErr error
+		if dir != "" {
+			m, mErr = hub.ReadManifest(dir)
+		}
+		kind := p.Kind
+		if mErr == nil {
+			kind = m.Kind
+		}
+		if kind == hub.KindRepoContainer {
+			c := hub.ReadContainer(p.ID, dir, p.Name)
+			if p.Disabled {
+				// 停用不是错误：容器留在列表里，只是不渲染页面。
+				c.Loaded = false
+				c.Error = ""
+			}
+			containers = append(containers, c)
+			continue
+		}
 		if p.Disabled {
 			continue
 		}
@@ -100,6 +128,11 @@ func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) []hub.Sou
 			Token:      p.Token,
 			TimeoutSec: p.TimeoutSec,
 		}
+		if mErr == nil {
+			spec.Kind = m.Kind
+			spec.Container = m.Container
+			spec.UIMode = m.UI.Mode
+		}
 		ps := hub.NewPluginSource(spec)
 		// 每个插件挂一条只属于自己的宿主通道：插件经它提交下载、查自己的任务，
 		// 队列与来源上下文都由这条通道注入，插件自己接触不到磁盘和别家的任务。
@@ -107,13 +140,11 @@ func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) []hub.Sou
 		// 包形态的插件先读清单：声明了本期不支持的自定义界面就不起进程，
 		// 但来源留在列表里带原因，用户才知道自己装的东西为什么没生效；
 		// 清单读不出来按现状走探测，错误会由探测给出更具体的信息。
-		if dir := packDir(p, cfgDir); dir != "" {
-			if m, err := hub.ReadManifest(dir); err == nil {
-				if reason := m.BlockReason(); reason != "" {
-					ps.Block(reason)
-					srcs = append(srcs, ps)
-					continue
-				}
+		if mErr == nil {
+			if reason := m.BlockReason(); reason != "" {
+				ps.Block(reason)
+				srcs = append(srcs, ps)
+				continue
 			}
 		}
 		// 探测只是问一句「你能干什么」，超时给短一点，别拖慢启动。
@@ -122,7 +153,7 @@ func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) []hub.Sou
 		cancel()
 		srcs = append(srcs, ps)
 	}
-	return srcs
+	return srcs, containers
 }
 
 // packDir 把配置里的插件目录解析成绝对路径；命令式条目返回空。
@@ -1142,12 +1173,14 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"model": id, "lines": lines})
 }
 
-// handleHubSources 列出全部模型库来源：内置的与外部插件，带各自的离线状态。
-// 界面上的来源下拉、以及出问题时的排查，都用这一个接口。
+// handleHubSources 列出全部模型库来源与容器，带各自的加载状态。
+// 界面上的导航项（有没有「模型仓库」这一页）、来源下拉、以及出问题时的排查，
+// 都用这一个接口。
 func (s *Server) handleHubSources(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"sources": s.hubs.List(),
-		"default": s.hubs.DefaultID(),
+		"containers": s.hubs.Containers(),
+		"sources":    s.hubs.List(),
+		"default":    s.hubs.DefaultID(),
 	})
 }
 
@@ -1775,14 +1808,16 @@ func (s *Server) applyConfigKeep(in config.Config, keepPlugins bool) (map[string
 	oldPlugins := append([]config.HubPlugin(nil), s.cfg.HubPlugins...)
 	oldDefault := s.cfg.HubDefault
 	seeded := s.cfg.HubSeeded
+	coreSeeded := s.cfg.HubCoreSeeded
 	s.mu.Unlock()
 	if keepPlugins {
 		in.HubPlugins = oldPlugins
 		in.HubDefault = oldDefault
 	}
-	// hub_seeded 是内部状态，只由首次运行写入。保存设置或导入配置都不该把它重置，
-	// 否则用户删掉的默认社区插件会在下次启动时又冒出来。
+	// hub_seeded / hub_core_seeded 是内部状态，只由首次运行写入。保存设置或导入配置
+	// 都不该把它们重置，否则用户删掉的默认插件（来源或容器）会在下次启动时又冒出来。
 	in.HubSeeded = seeded
+	in.HubCoreSeeded = coreSeeded
 	// 前端拿到的是打码 token，原样回传时保留旧值。
 	if strings.Contains(in.ModelScopeToken, "***") {
 		in.ModelScopeToken = token
@@ -1884,7 +1919,9 @@ func (s *Server) applyConfigKeep(in config.Config, keepPlugins bool) (map[string
 	}
 	// 只换底层来源，不重建下载队列：重建会把正在跑和排队的任务从列表里抹掉，
 	// 用户既看不到进度也没法取消。
-	s.hubs.Replace(buildSources(in, filepath.Dir(s.cfgPath), s.dl), in.HubDefault)
+	// 容器与来源一起换：删掉/停用容器后导航必须立刻消失，不能等重启。
+	srcs, containers := buildSources(in, filepath.Dir(s.cfgPath), s.dl)
+	s.hubs.Replace(srcs, containers, in.HubDefault)
 	// 下载位置跟着配置走：插件下一次 enqueue 就落到新目录，不用重启。
 	s.dl.SetRootDir(downloadRoot(in))
 	// 配置变了（尤其是路径），缓存的探测结果不可信，这里重新探测一次。

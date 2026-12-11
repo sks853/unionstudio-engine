@@ -17,6 +17,7 @@ import (
 
 	"unionstudio-engine/internal/config"
 	"unionstudio-engine/internal/engine"
+	"unionstudio-engine/internal/hub"
 	"unionstudio-engine/internal/server"
 )
 
@@ -63,6 +64,27 @@ func main() {
 	}
 	if *listen != "" {
 		cfg.Listen = *listen
+	}
+	// 首次运行把随包发布的容器（模型仓库页）解到 <配置目录>/plugins/hub/。
+	// 容器只是一个页面声明——没有进程、没有可执行文件，解出来就是一个 plugin.json。
+	// 已经装过（目录里有清单）就不覆盖：用户可能自己换过版本。
+	if !cfg.HubCoreSeeded {
+		cfgDir := filepath.Dir(*cfgPath)
+		if _, err := os.Stat(filepath.Join(cfgDir, "plugins", "hub", "plugin.json")); err != nil {
+			pack := filepath.Join(filepath.Dir(exe), "packaging", "hub-core.zip")
+			if st, serr := os.Stat(pack); serr == nil && !st.IsDir() {
+				if _, _, ierr := hub.InstallZip(pack, filepath.Join(cfgDir, "plugins")); ierr != nil {
+					log.Printf("安装默认容器失败（界面不会有模型仓库页）: %v", ierr)
+				}
+			} else {
+				log.Printf("没有找到随包的容器包 %s，跳过默认容器", pack)
+			}
+		}
+		if config.SeedContainer(&cfg, cfgDir) {
+			if err := config.Save(*cfgPath, cfg); err != nil {
+				log.Printf("写入默认容器失败: %v", err)
+			}
+		}
 	}
 	// 首次运行把随程序发布的默认社区插件（魔塔）写进配置。它就是个普通插件，
 	// 用户可以停用或删除；删掉之后不会再被加回来，模型库退回「没有可用来源」。

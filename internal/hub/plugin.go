@@ -38,6 +38,11 @@ type PluginSpec struct {
 	Config     map[string]string
 	Token      string
 	TimeoutSec int
+	// Kind / Container / UIMode 来自包里的清单，随来源描述一起交给界面：
+	// 界面据此决定这个来源归哪个容器、要不要渲染。
+	Kind      string
+	Container string
+	UIMode    string
 }
 
 // pluginReq 是写给插件的请求。
@@ -210,11 +215,27 @@ func (p *PluginSource) Info() SourceInfo {
 		// 「没加载」的原因优先于「探测失败」：被拦下的插件根本没跑过。
 		errMsg = p.blocked
 	}
+	kind := p.spec.Kind
+	if kind == "" {
+		kind = KindRepoSource
+	}
+	container := p.spec.Container
+	if container == "" {
+		container = DefaultContainer
+	}
+	uiMode := p.spec.UIMode
+	if uiMode == "" {
+		uiMode = UIModeDeclarative
+	}
+	enabled := errMsg == ""
 	return SourceInfo{
 		ID:         p.spec.ID,
 		Name:       name,
-		Kind:       "plugin",
-		Enabled:    errMsg == "",
+		Kind:       kind,
+		Container:  container,
+		UIMode:     uiMode,
+		Enabled:    enabled,
+		Loaded:     enabled,
 		Capable:    caps,
 		Offline:    time.Now().Before(p.offlineUntil),
 		OfflineMsg: p.offlineMsg,

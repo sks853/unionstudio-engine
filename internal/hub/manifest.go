@@ -174,10 +174,13 @@ func (m Manifest) Validate() error {
 	if !ValidPluginID(m.ID) {
 		return errors.New("id 只能用字母、数字、下划线和短横线")
 	}
+	// 容器只是一个页面声明：平台只读清单拿 name / version / ui.layout，不起进程，
+	// 所以 entry 对它是可选的。其它角色仍然必须给出可执行文件。
 	if m.Entry == "" {
-		return errors.New("缺少 entry（包内可执行文件的相对路径）")
-	}
-	if filepath.IsAbs(m.Entry) || strings.Contains(m.Entry, "..") {
+		if m.Kind != KindRepoContainer {
+			return errors.New("缺少 entry（包内可执行文件的相对路径）")
+		}
+	} else if filepath.IsAbs(m.Entry) || strings.Contains(m.Entry, "..") {
 		return errors.New("entry 必须是包内相对路径，不能跳出插件目录")
 	}
 	if m.Name == "" {

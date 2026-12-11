@@ -103,6 +103,12 @@
   .hub-tab .dot{width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:7px;background:var(--ok)}
   .hub-tab.bad .dot{background:var(--err)}
   .hub-none{padding:52px 18px;display:grid;gap:14px;justify-items:center}
+  /* 这两个块自己写了 display，作者样式会盖掉 hidden 的 UA 样式；
+     显式补一条，hidden 才是真的隐藏——否则空态和内容会叠在一起。 */
+  .hub[hidden],.hub-none[hidden]{display:none}
+  .plug-group{font:600 10.5px/1 var(--mono);letter-spacing:.08em;color:var(--dim);
+            text-transform:uppercase;padding:14px 0 6px}
+  #plugList > .plug-group:first-child{padding-top:2px}
   /* 插件卡片：一行一个插件，参数入口在卡片上，不在别处。 */
   .plug-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;
             padding:12px 0;border-bottom:1px solid var(--line)}
@@ -389,6 +395,7 @@
   .hub-list{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--line)}
   .hub-search{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);background:#0e141d;align-items:center}
   .hub-search input{flex:1;min-width:0}
+  .hub-search .pill{flex:none;margin-left:auto}
   .tog{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);white-space:nowrap;cursor:pointer;user-select:none}
   .tog input{width:auto;flex:none;margin:0}
   .hub-foot{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--line);
@@ -485,8 +492,8 @@
     <nav class="nav" id="nav">
       <button data-page="dash" onclick="go('dash')"><span class="ico">▦</span><span data-i18n="全局面板">全局面板</span></button>
       <button data-page="runtime" onclick="go('runtime')"><span class="ico">⚙</span><span data-i18n="运行时">运行时</span></button>
-      <button data-page="models" onclick="go('models')"><span class="ico">▤</span><span data-i18n="模型库">模型库</span></button>
-      <button data-page="hub" onclick="go('hub')"><span class="ico">◎</span><span data-i18n="模型仓库">模型仓库</span></button>
+      <button data-page="models" onclick="go('models')"><span class="ico">▤</span><span data-i18n="本地模型">本地模型</span></button>
+      <button data-page="hub" id="navHub" style="display:none" onclick="go('hub')"><span class="ico">◎</span><span id="navHubText" data-i18n="模型仓库">模型仓库</span></button>
       <button data-page="settings" onclick="go('settings')"><span class="ico">⚑</span><span data-i18n="设置">设置</span></button>
     </nav>
     <div class="side-foot">
@@ -649,17 +656,15 @@
 
   <section class="page" id="page-hub">
   <section class="panel">
-    <div class="panel-head">
-      <h2 data-i18n="模型仓库">模型仓库</h2><span class="sub" data-i18n="每个社区插件一块面板">每个社区插件一块面板</span>
-      <div class="right"><span class="pill" id="hubPill">未检索</span></div>
-    </div>
     <div class="hub-tabs" id="hubTabs"></div>
-    <div class="hub" id="hubBody">
+    <!-- 两个互斥状态都不预置显示：等 /api/hub/sources 回来再决定，避免先露出搜索框。 -->
+    <div class="hub" id="hubBody" hidden>
       <div class="hub-list">
         <div class="hub-search">
           <input type="search" id="hubQuery" data-i18n-ph="搜索模型…" placeholder="搜索模型…" onkeydown="if(event.key==='Enter')hubSearch()">
           <label class="tog" title="只检索 GGUF 仓库，USE 只能加载 GGUF"><input type="checkbox" id="hubGGUF" onchange="hubSearch()"><span data-i18n="仅 GGUF">仅 GGUF</span></label>
           <button class="primary" id="hubSearchBtn" onclick="hubSearch()" data-i18n="搜索">搜索</button>
+          <span class="pill" id="hubPill" data-i18n="未检索">未检索</span>
         </div>
         <div class="hub-scroll" id="hubWrap"><div class="empty" data-i18n="输入关键词检索模型">输入关键词检索模型</div></div>
         <div class="hub-foot" id="hubFoot" style="display:none"></div>
@@ -668,9 +673,20 @@
         <div class="empty" data-i18n="从左侧选择一个模型查看详情">从左侧选择一个模型查看详情</div>
       </div>
     </div>
+    <!-- 没有容器：这一页根本不该存在，只留一句说明和去设置的路。 -->
     <div class="hub-none" id="hubNone" hidden>
-      <div class="empty" data-i18n="还没有安装模型社区插件">还没有安装模型社区插件</div>
-      <div style="text-align:center"><button class="ghost" onclick="go('settings')" data-i18n="去设置安装">去设置安装</button></div>
+      <div class="empty" data-i18n="没有仓库容器，可在设置里安装">没有仓库容器，可在设置里安装</div>
+      <div><button class="ghost" onclick="go('settings')" data-i18n="去设置安装">去设置安装</button></div>
+    </div>
+    <!-- 有容器但没有来源：页面在，内容为空。 -->
+    <div class="hub-none" id="hubEmpty" hidden>
+      <div class="empty" data-i18n="这个容器里还没有来源插件">这个容器里还没有来源插件</div>
+      <div><button class="ghost" onclick="go('settings')" data-i18n="去设置安装">去设置安装</button></div>
+    </div>
+    <!-- 来源接口本身失败：不许停在「有搜索框」的假可用态。 -->
+    <div class="hub-none" id="hubErr" hidden>
+      <div class="empty" id="hubErrMsg">加载来源失败</div>
+      <div><button class="ghost" onclick="loadHubSources()" data-i18n="重试">重试</button></div>
     </div>
   </section>
   </section>
@@ -717,8 +733,7 @@
 
     <section class="panel">
       <div class="panel-head">
-        <h2 data-i18n="模型仓库插件">模型仓库插件</h2>
-        <span class="sub" data-i18n="模型仓库是平台的容器，社区以插件包接入，每个插件在仓库页占一块面板">模型仓库是平台的容器，社区以插件包接入，每个插件在仓库页占一块面板</span>
+        <h2 data-i18n="模型插件">模型插件</h2>
         <div class="right"><button onclick="pickPluginZip()" data-i18n="安装插件…">安装插件…</button></div>
       </div>
       <div class="panel-body">
@@ -730,7 +745,6 @@
     <section class="panel">
       <div class="panel-head">
         <h2 data-i18n="配置导入 / 导出">配置导入 / 导出</h2>
-        <span class="sub" id="cfgVer">—</span>
       </div>
       <div class="panel-body">
         <div style="display:flex;gap:8px;margin-top:12px">
@@ -2626,6 +2640,78 @@ const TZ_LANG = [
 
 const DICTS = { en: EN, ru: RU, fr: FR, de: DE, ja: JA, ko: KO };
 
+// 容器化（第二步）新增的文案集中在这里，各语言成组对照，方便一次改全。
+// 用法与前面几张表完全一样：key 是中文原文，经 t() 查表。
+const EXTRA = {
+  en: {
+    "模型插件": "Model plugins",
+    "仓库容器": "Repository container",
+    "模型来源": "Model sources",
+    "独立应用": "Standalone apps",
+    "没有仓库容器，可在设置里安装": "No repository container. Install one in Settings.",
+    "这个容器里还没有来源插件": "No source plugins in this container yet",
+    "加载来源失败": "Failed to load sources",
+    "重试": "Retry",
+    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Sources are loaded, but there is no usable repository container, so the repository page stays hidden.",
+  },
+  ru: {
+    "模型插件": "Плагины моделей",
+    "仓库容器": "Контейнер репозитория",
+    "模型来源": "Источники моделей",
+    "独立应用": "Отдельные приложения",
+    "没有仓库容器，可在设置里安装": "Нет контейнера репозитория. Установите его в настройках.",
+    "这个容器里还没有来源插件": "В этом контейнере пока нет плагинов-источников",
+    "加载来源失败": "Не удалось загрузить источники",
+    "重试": "Повторить",
+    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Источники загружены, но подходящего контейнера репозитория нет, поэтому страница репозитория не показывается.",
+  },
+  fr: {
+    "模型插件": "Plugins de modèles",
+    "仓库容器": "Conteneur de dépôt",
+    "模型来源": "Sources de modèles",
+    "独立应用": "Applications autonomes",
+    "没有仓库容器，可在设置里安装": "Aucun conteneur de dépôt. Installez-en un dans les réglages.",
+    "这个容器里还没有来源插件": "Aucun plugin source dans ce conteneur pour l’instant",
+    "加载来源失败": "Échec du chargement des sources",
+    "重试": "Réessayer",
+    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Les sources sont chargées, mais aucun conteneur de dépôt utilisable n’est présent : la page du dépôt reste masquée.",
+  },
+  de: {
+    "模型插件": "Modell-Plugins",
+    "仓库容器": "Repository-Container",
+    "模型来源": "Modellquellen",
+    "独立应用": "Eigenständige Apps",
+    "没有仓库容器，可在设置里安装": "Kein Repository-Container. Installiere einen in den Einstellungen.",
+    "这个容器里还没有来源插件": "In diesem Container gibt es noch keine Quellen-Plugins",
+    "加载来源失败": "Quellen konnten nicht geladen werden",
+    "重试": "Erneut versuchen",
+    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Quellen sind geladen, aber es gibt keinen nutzbaren Repository-Container – die Repository-Seite bleibt verborgen.",
+  },
+  ja: {
+    "模型插件": "モデルプラグイン",
+    "仓库容器": "リポジトリコンテナ",
+    "模型来源": "モデルソース",
+    "独立应用": "独立アプリ",
+    "没有仓库容器，可在设置里安装": "リポジトリコンテナがありません。設定からインストールしてください。",
+    "这个容器里还没有来源插件": "このコンテナにはソースプラグインがまだありません",
+    "加载来源失败": "ソースの読み込みに失敗しました",
+    "重试": "再試行",
+    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "ソースは読み込まれていますが、利用できるリポジトリコンテナがないため、リポジトリページは表示されません。",
+  },
+  ko: {
+    "模型插件": "모델 플러그인",
+    "仓库容器": "저장소 컨테이너",
+    "模型来源": "모델 소스",
+    "独立应用": "독립 앱",
+    "没有仓库容器，可在设置里安装": "저장소 컨테이너가 없습니다. 설정에서 설치하세요.",
+    "这个容器里还没有来源插件": "이 컨테이너에는 아직 소스 플러그인이 없습니다",
+    "加载来源失败": "소스를 불러오지 못했습니다",
+    "重试": "다시 시도",
+    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "소스는 로드되었지만 사용할 수 있는 저장소 컨테이너가 없어 저장소 페이지가 표시되지 않습니다.",
+  },
+};
+Object.keys(EXTRA).forEach(lang => Object.assign(DICTS[lang], EXTRA[lang]));
+
 // 有保存的选择先用；否则按系统时区挑；时区能取到但不在支持范围时用英文；
 // 连时区都取不到，才退到浏览器语言，仍认不出就用中文（默认）。
 function detectLang(){
@@ -2870,7 +2956,6 @@ function renderDash(){
 
   // 服务信息
   setText("#dVer", "v" + (st.version || "—") + (st.commit && st.commit !== "none" ? " · " + st.commit : ""));
-  renderCfgVer();
   setText("#dBuilt", fmtBuilt(st.build_time));
   setText("#dUp", st.uptime_sec ? fmtDur(st.uptime_sec) : "—");
   setText("#dListen", st.listen || "—");
@@ -3903,11 +3988,20 @@ async function patchConfig(partial){
   return j;
 }
 
-/* ---------- 模型仓库插件 ---------- */
+/* ---------- 模型插件（容器 / 来源 / 应用） ---------- */
 // 插件是带清单的压缩包：平台只做解压、登记、按 plugin.json 渲染参数，
 // 至于这个社区叫什么、要哪些参数，是插件包自己的事。
-// 每个插件在仓库页占一块面板；全部移除后，仓库页只剩空态。
+//
+// 三种角色分组显示：容器决定「有没有那一页」，来源是页面里的面板，
+// 应用是独立功能。混在一个列表里，用户看不出自己装的是什么。
 let pluginList = [];
+
+// 分组顺序固定：先容器（页面本身），再来源（页面内容），最后应用。
+const PLUGIN_GROUPS = [
+  {kind: "repo-container", label: "仓库容器"},
+  {kind: "repo-source", label: "模型来源"},
+  {kind: "app", label: "独立应用"},
+];
 
 async function loadPlugins(){
   const box = $("#plugList");
@@ -3919,6 +4013,9 @@ async function loadPlugins(){
   } catch(e){ box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
 }
 
+// pluginKind 补上缺省值：老包没有 kind，它们本来就是一个来源。
+function pluginKind(p){ return (p && p.kind) || "repo-source"; }
+
 function renderPlugins(){
   const box = $("#plugList");
   if(!box) return;
@@ -3926,27 +4023,41 @@ function renderPlugins(){
     box.innerHTML = '<div class="empty">' + t("还没有安装插件") + '</div>';
     return;
   }
-  box.innerHTML = pluginList.map(p => {
-    const st = p.disabled ? {c:"", txt:t("已停用")} : (p.error ? {c:"bad", txt:t("加载失败")} : {c:"ok", txt:t("已加载")});
-    const meta = [p.packaged ? (p.dir || "") : (p.entry || ""), (p.timeout_sec || 30) + "s"].filter(Boolean).join(" · ");
-    const hasCfg = p.fields && p.fields.length;
-    return `<div class="plug-row">
-      <div style="min-width:0">
-        <div class="plug-title">${esc(p.name || p.id)}
-          <span class="pill ${st.c}">${st.txt}</span>
-          ${p.version ? `<span class="plug-tag">v${esc(p.version)}</span>` : ""}
-        </div>
-        ${p.description ? `<div class="plug-desc">${esc(p.description)}</div>` : ""}
-        <div class="plug-meta mono">${esc(meta)}</div>
-        ${p.error ? `<div class="plug-desc" style="color:var(--err)">${esc(p.error)}</div>` : ""}
+  let html = "";
+  // 来源在、容器不在：仓库页根本不会出现，这一点必须在这里说清楚，
+  // 否则用户会以为插件没装上。
+  const hasSource = pluginList.some(p => pluginKind(p) === "repo-source" && p.loaded);
+  if(hasSource && !activeHubContainer()){
+    html += '<div class="hint">' + t("来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页") + '</div>';
+  }
+  for(const g of PLUGIN_GROUPS){
+    const rows = pluginList.filter(p => pluginKind(p) === g.kind);
+    if(!rows.length) continue;
+    html += '<div class="plug-group">' + t(g.label) + '</div>' + rows.map(pluginRow).join("");
+  }
+  box.innerHTML = html;
+}
+
+// pluginRow 是一张插件卡片：名字、状态、参数入口、停用/移除。
+// 不再显示包内路径与超时——那是排错信息，不该摆在用户面前。
+function pluginRow(p){
+  const st = p.disabled ? {c:"", txt:t("已停用")} : (p.error ? {c:"bad", txt:t("加载失败")} : {c:"ok", txt:t("已加载")});
+  const hasCfg = p.fields && p.fields.length;
+  return `<div class="plug-row">
+    <div style="min-width:0">
+      <div class="plug-title">${esc(p.name || p.id)}
+        <span class="pill ${st.c}">${st.txt}</span>
+        ${p.version ? `<span class="plug-tag">v${esc(p.version)}</span>` : ""}
       </div>
-      <div class="plug-act">
-        ${hasCfg ? `<button class="ghost sm" onclick="openPluginCfg(dec('${enc(p.id)}'))">${t("设置")}</button>` : ""}
-        <button class="ghost sm" onclick="togglePlugin(dec('${enc(p.id)}'), ${p.disabled ? "false" : "true"})">${p.disabled ? t("启用") : t("停用")}</button>
-        <button class="ghost sm danger" onclick="removePlugin(dec('${enc(p.id)}'))">${t("移除")}</button>
-      </div>
-    </div>`;
-  }).join("");
+      ${p.description ? `<div class="plug-desc">${esc(p.description)}</div>` : ""}
+      ${p.error ? `<div class="plug-desc" style="color:var(--err)">${esc(p.error)}</div>` : ""}
+    </div>
+    <div class="plug-act">
+      ${hasCfg ? `<button class="ghost sm" onclick="openPluginCfg(dec('${enc(p.id)}'))">${t("设置")}</button>` : ""}
+      <button class="ghost sm" onclick="togglePlugin(dec('${enc(p.id)}'), ${p.disabled ? "false" : "true"})">${p.disabled ? t("启用") : t("停用")}</button>
+      <button class="ghost sm danger" onclick="removePlugin(dec('${enc(p.id)}'))">${t("移除")}</button>
+    </div>
+  </div>`;
 }
 
 function pickPluginZip(){
@@ -4288,12 +4399,6 @@ function rmRuntimeDir(i){ rtState.runtime_dirs.splice(i,1); renderRuntimeDirs();
 function exportCfg(){ location.href = "/api/config/export"; }
 
 // 设置页显示「当前版本 · 配置结构版本」，和导出文件里的 _export 对得上。
-function renderCfgVer(){
-  const st = status || {};
-  const el = $("#cfgVer");
-  if(!el) return;
-  el.textContent = "v" + (st.version || "—");
-}
 
 function pickImportCfg(){ const f = $("#cfgFile"); if(f) f.click(); }
 
@@ -4367,7 +4472,6 @@ async function applyImportCfg(btn){
     await loadRuntime();
     await loadLibrary(true);
     refreshAll();
-    renderCfgVer();
   } catch(e){
     if(btn){ btn.disabled = false; btn.textContent = t("应用"); }
     toast(e.message, "err");
@@ -4503,9 +4607,13 @@ function rmModelDir(i){
 
 function openSettings(){ go("runtime"); }
 
-// hubSources 是当前可用的社区插件，一个插件一块面板。
+// hubSources 是全部社区来源插件，hubContainers 是声明页面容器的插件。
+// 导航「模型仓库」由容器决定：没有加载成功的容器，就没有这一页。
 // hubPanels 按插件保存各自的检索状态：切走再切回来，还是原来那一页。
-let hubSources = [], hubSourceId = "";
+let hubSources = [], hubContainers = [], hubSourceId = "";
+// hubNavReady 表示 /api/hub/sources 至少成功拉过一次；hubSig 是容器与来源的状态指纹，
+// 轮询只在指纹变化时重绘。
+let hubNavReady = false, hubSig = "";
 // 当前面板的状态：检索词、结果、分页、选中仓库、详情，以及检索中标志。
 // 这些都是切面板时要保存 / 恢复的对象，必须显式声明——漏一个，hubSnapshot 一读就抛
 // ReferenceError，切换和记忆会一起失效。
@@ -4517,43 +4625,135 @@ function hubSrcParam(sep){
   return hubSourceId ? (sep || "&") + "source=" + encodeURIComponent(hubSourceId) : "";
 }
 
-// loadHubSources 取一次来源列表并画标签条。
+// loadHubSources 取一次容器与来源，画导航、标签条和页面主体。
 // 加载失败的插件也留一个标签，点开能看到失败原因，而不是整块消失。
 async function loadHubSources(){
   try {
     const j = await api("/api/hub/sources");
-    hubSources = j.sources || [];
-    if(!hubSources.some(s => s.id === hubSourceId)){
-      hubSourceId = j["default"] || (hubSources[0] && hubSources[0].id) || "";
+    applyHubSources(j);
+  } catch(e){
+    // 接口挂了不能装没事：页面会停在「有搜索框」的假可用态，点了没反应。
+    const msg = (e && e.message) || "";
+    if(!hubNavReady){
+      const el = $("#hubErrMsg");
+      if(el) el.textContent = t("加载来源失败") + (msg ? "：" + msg : "");
+      showHubBlock("err");
+      if($("#hubTabs")) $("#hubTabs").style.display = "none";
+      if($("#hubSearchBtn")) $("#hubSearchBtn").disabled = true;
+      if($("#hubQuery")) $("#hubQuery").disabled = true;
     }
-    const empty = hubSources.length === 0;
-    const body = $("#hubBody"), none = $("#hubNone");
-    if(body) body.hidden = empty;
-    if(none) none.hidden = !empty;
-    const btn = $("#hubSearchBtn"), inp = $("#hubQuery");
-    if(btn) btn.disabled = empty;
-    if(inp) inp.disabled = empty;
-    if(empty){
-      $("#hubPill").textContent = t("没有可用来源");
-      const box = $("#hubTabs");
-      if(box){ box.innerHTML = ""; box.style.display = "none"; }
-      return;
+    if($("#hubPill")) $("#hubPill").textContent = t("加载失败");
+  }
+}
+
+// applyHubSources 把一次接口结果落到状态上，再统一重绘。
+// 轮询也走这里，所以「装/删容器之后页面变样」只有一条代码路径。
+function applyHubSources(j){
+  hubContainers = j.containers || [];
+  hubSources = j.sources || [];
+  hubSig = hubSigOf(j);
+  hubNavReady = true;
+  const cur = activeHubContainer();
+  if(cur){
+    const list = hubVisibleSources();
+    if(!list.some(s => s.id === hubSourceId)){
+      hubSourceId = list.some(s => s.id === j["default"]) ? j["default"] : ((list[0] && list[0].id) || "");
     }
-    renderHubTabs();
+  } else {
+    hubSourceId = "";
+  }
+  applyHubNav();
+  renderHubView();
+}
+
+// hubSigOf 是「容器与来源此刻长什么样」的指纹：轮询只在它变了的时候重绘，
+// 否则每 6 秒把正在看的内容重排一遍，输入框和滚动位置都会跳。
+function hubSigOf(j){
+  const cs = (j.containers || []).map(c => [c.id, c.loaded ? 1 : 0, c.name || "", c.layout || "", c.error || ""].join(":"));
+  const ss = (j.sources || []).map(s => [s.id, s.loaded ? 1 : 0, s.container || "", s.error || ""].join(":"));
+  return cs.join("|") + "#" + ss.join("|");
+}
+
+// activeHubContainer 本期只渲染一个容器：优先 layout=hub 的那个。
+// 多容器要等页面能按 hub:<id> 区分之后再说，现在声明了两个容器也只会有第一个生效。
+function activeHubContainer(){
+  const list = (hubContainers || []).filter(c => c && c.loaded);
+  return list.find(c => (c.layout || "hub") === "hub") || list[0] || null;
+}
+
+// hubContainerLabel 是导航与页标题上的文案：容器叫什么就叫什么。
+// 随包发布的容器名字就是「模型仓库」，跟着界面语言走；第三方容器用自己的名字，不翻译。
+function hubContainerLabel(c){
+  if(!c) return t("模型仓库");
+  return (c.name && c.name !== "模型仓库") ? c.name : t("模型仓库");
+}
+
+// hubVisibleSources 只留挂在这个容器下、真正是来源的插件。
+// 容器缺失时返回空：来源装着也不渲染，但设置页照常能改它。
+function hubVisibleSources(){
+  const c = activeHubContainer();
+  if(!c) return [];
+  return hubSources.filter(s => (s.kind || "repo-source") === "repo-source" && (s.container || "hub") === c.id);
+}
+
+// showHubBlock 在「有内容 / 没容器 / 没来源 / 加载失败」之间切换，一次只显示一个。
+// 这四个块的 CSS 都自带 display，靠 hidden 属性切换，必须配合 CSS 里的 [hidden] 规则。
+function showHubBlock(which){
+  const map = [["#hubBody", "body"], ["#hubNone", "none"], ["#hubEmpty", "empty"], ["#hubErr", "err"]];
+  map.forEach(([sel, name]) => { const el = $(sel); if(el) el.hidden = name !== which; });
+}
+
+// renderHubView 决定这一页现在该长什么样：
+// 有容器有来源 → 检索界面；有容器没来源 → 一句空态；没容器 → 「去设置装容器」。
+function renderHubView(){
+  const cur = activeHubContainer();
+  const list = hubVisibleSources();
+  const hasBody = !!cur && list.length > 0;
+  showHubBlock(hasBody ? "body" : (cur ? "empty" : "none"));
+  renderHubTabs();
+  const btn = $("#hubSearchBtn"), inp = $("#hubQuery");
+  if(btn) btn.disabled = !hasBody;
+  if(inp) inp.disabled = !hasBody;
+  if(hasBody){
     restoreHubPanel(hubSourceId);
+  } else {
+    hubPanels.clear();
+    if($("#hubPill")) $("#hubPill").textContent = t("未检索");
+  }
+}
+
+// pollHubSources 让界面自己跟上外部变化：在别的窗口装/删插件，或者直接删掉
+// plugins/<id>/，这里几秒内就能反映出来，不用刷新页面。
+async function pollHubSources(){
+  try {
+    const j = await api("/api/hub/sources");
+    if(hubSigOf(j) !== hubSig) applyHubSources(j);
   } catch(e){}
 }
 
 function renderHubTabs(){
   const box = $("#hubTabs");
   if(!box) return;
-  box.style.display = hubSources.length ? "" : "none";
-  box.innerHTML = hubSources.map(s => {
+  const list = hubVisibleSources();
+  box.style.display = list.length ? "" : "none";
+  box.innerHTML = list.map(s => {
     const bad = s.error ? " bad" : "";
     const act = s.id === hubSourceId ? " active" : "";
     const title = s.error || (s.name || s.id);
     return `<button class="hub-tab${act}${bad}" title="${escAttr(title)}" onclick="switchHub(dec('${enc(s.id)}'))"><span class="dot"></span>${esc(s.name || s.id)}</button>`;
   }).join("");
+}
+
+// applyHubNav 让左侧导航跟着容器走：没有加载成功的容器就没有「模型仓库」这一项。
+function applyHubNav(){
+  const btn = $("#navHub"), txt = $("#navHubText");
+  const cur = activeHubContainer();
+  if(btn) btn.style.display = cur ? "" : "none";
+  if(txt) txt.textContent = hubContainerLabel(cur);
+  const hubPage = document.querySelector("#page-hub");
+  if(hubPage && hubPage.classList.contains("active")){
+    $("#pageTitle").textContent = hubContainerLabel(cur);
+  }
 }
 
 // hubSnapshot / hubRestore 是每个面板的「记忆」：检索词、结果、选中仓库、滚动内容都在里面。
@@ -5307,9 +5507,9 @@ async function refreshAll(){
 const PAGES = {
   dash:    ["全局面板", "运行时状态与已加载实例"],
   runtime: ["运行时", "llama-server 搜索、选择与启动参数"],
-  models:  ["模型库", "模型搜索目录与本地 GGUF"],
+  models:  ["本地模型", "模型搜索目录与本地 GGUF"],
   model:   ["模型详情", "参数预设、上下文与加载状态"],
-  hub:     ["模型仓库", "从模型社区检索并下载 GGUF"],
+  hub:     ["模型仓库", "从模型社区检索并下载"],
   settings:["设置", "界面语言与偏好"]
 };
 // 页面上有未保存的编辑，切回来时不强制重载，只第一次进入时拉数据。
@@ -5323,22 +5523,24 @@ function go(page, opts){
   if(cut > 0){ arg = String(page).slice(cut + 1); page = String(page).slice(0, cut); }
   if(!PAGES[page]) page = "dash";
   document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === "page-" + page));
-  // 详情页挂在模型库下面，导航上保持「模型库」高亮。
+  // 详情页挂在本地模型下面，导航上保持「本地模型」高亮。
   const navPage = page === "model" ? "models" : page;
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("active", b.dataset.page === navPage));
-  $("#pageTitle").textContent = t(PAGES[page][0]);
+  // 仓库页的标题取容器名：容器叫什么叫什么，没容器时退回「模型仓库」。
+  $("#pageTitle").textContent = page === "hub" ? hubContainerLabel(activeHubContainer()) : t(PAGES[page][0]);
   $("#pageSub").textContent = t(PAGES[page][1]);
   if(page === "model") renderModelPage(dec(arg));
   else { mdlPath = ""; mdlLive = ""; }   // 离开详情页就不再跟着轮询重绘
   // 进概览页顺手把模型规模刷新一遍：不点模型库也能看到总数和占用。
   if(page === "dash") refreshDashStats();
-  if(page === "settings"){ renderCfgVer(); loadDownloadDir(); loadPlugins(); }
+  if(page === "settings"){ loadDownloadDir(); loadPlugins(); }
   if(!pageLoaded[page]){
     pageLoaded[page] = true;
     if(page === "runtime") loadRuntime();
     if(page === "models") loadModelDirs();
-    if(page === "hub") loadHubSources();
   }
+  // 每次进仓库页都重新取一次：容器可能刚被装上或删掉，缓存一份旧状态会让导航和页面对不上。
+  if(page === "hub") loadHubSources();
   // 每次进运行时页都刷一次实例数：状态卡不能停留在上次的快照上，
   // 否则模型已经在跑却显示「没有进程」。只重绘卡片，不动表单，避免丢焦点。
   if(page === "runtime" && pageLoaded[page]){
@@ -5353,6 +5555,8 @@ window.addEventListener("hashchange", () => go(location.hash.slice(1)));
 (async () => {
   applyI18n();
   await refreshAll();
+  // 先问一次容器与来源：导航上有没有「模型仓库」这一项，由它决定。
+  await loadHubSources();
   const sp = new URLSearchParams(location.search);
   const q0 = sp.get("q");
   // 支持 #config / #models 深链；带 ?q= 时直接落到模型市场并检索，gguf=1 时顺带勾上「仅 GGUF」
@@ -5373,6 +5577,9 @@ window.addEventListener("hashchange", () => go(location.hash.slice(1)));
   setTimeout(pollInstances, busy ? 700 : 2000);
 })();
 setInterval(refreshJobs, 3000);
+// 容器与来源 6 秒对一次：在别的窗口装/删插件、或者直接删掉 plugins/<id>/，
+// 界面几秒内自己跟上，不需要重启也不需要手动刷新。指纹没变就不重绘。
+setInterval(pollHubSources, 6000);
 // 概览页的模型规模：模型库没打开过也要有数，30 秒刷一次（内部还有节流）。
 setInterval(() => {
   const dash = document.querySelector("#page-dash");

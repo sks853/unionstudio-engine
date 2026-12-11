@@ -38,6 +38,10 @@ type Config struct {
 	// HubSeeded 记录「默认社区插件是否已经写过一次」。
 	// 用户删掉它之后不再自动加回来——删一次、重启一次又冒出来，等于不给删。
 	HubSeeded bool `json:"hub_seeded"`
+	// HubCoreSeeded 是「随包发布的默认容器是否已经装过一次」。
+	// 和 HubSeeded 分开记：容器是页面本身，来源只是页面里的面板，
+	// 两者的首次安装时机不同（老配置已经有来源，却还没有容器）。
+	HubCoreSeeded bool `json:"hub_core_seeded"`
 
 	// dirty 记录 Load 期间做过结构迁移（老条目认领到插件目录）。
 	// 迁移结果要写回磁盘，否则每次启动都要重算一遍，config.json 也看不出插件是包形态。
@@ -60,7 +64,11 @@ type HubPlugin struct {
 	Name string `json:"name"`
 	// Dir 是插件包目录，相对配置文件所在目录（如 plugins/modelscope）。
 	Dir string `json:"dir,omitempty"`
-	// Entry 是 Dir 里的可执行文件。
+	// Kind 是这个插件在平台里的角色（repo-container / repo-source / app），来自清单。
+	// 记在配置里是为了清单被删掉时还知道它原本是什么：容器丢了要报「容器没加载」，
+	// 而不是凭空出现一个加载失败的来源。
+	Kind string `json:"kind,omitempty"`
+	// Entry 是 Dir 里的可执行文件；容器不需要。
 	Entry string `json:"entry,omitempty"`
 	// Command 是老写法的可执行文件；Entry 为空时才用。
 	Command string   `json:"command,omitempty"`
@@ -138,6 +146,7 @@ func Load(path string) (Config, error) {
 	cfg.HubDefault = strings.TrimSpace(raw.HubDefault)
 	cfg.HubPlugins = raw.HubPlugins
 	cfg.HubSeeded = raw.HubSeeded
+	cfg.HubCoreSeeded = raw.HubCoreSeeded
 	// 旧配置把魔搭令牌单独放在 modelscope_token；现在令牌是插件自己的配置项，
 	// 读进来就搬过去，免得用户以为令牌还在生效。
 	if cfg.ModelScopeToken != "" {
@@ -274,6 +283,7 @@ func SeedDefaultPlugin(c *Config, cfgDir, exeName string) bool {
 		c.HubPlugins = append(c.HubPlugins, HubPlugin{
 			ID:         DefaultHubSource,
 			Name:       name,
+			Kind:       m.Kind,
 			Dir:        filepath.ToSlash(filepath.Join("plugins", DefaultHubSource)),
 			Entry:      entry,
 			TimeoutSec: timeout,
@@ -297,9 +307,61 @@ func SeedDefaultPlugin(c *Config, cfgDir, exeName string) bool {
 // manifestName 与 hub.ManifestName 一致；这里留一份避免 config 反向依赖 hub。
 const manifestName = "plugin.json"
 
+// kindRepoContainer 与 hub.KindRepoContainer 一致，同样避免反向依赖。
+const kindRepoContainer = "repo-container"
+
+// DefaultContainerID 是随包发布的默认容器（模型仓库页）的标识。
+const DefaultContainerID = "hub"
+
+// DefaultContainerName 是它没写 name 时的兜底展示名。
+const DefaultContainerName = "模型仓库"
+
+// SeedContainer 在首次运行时登记随包发布的默认容器。
+// 返回 true 表示配置有变化，调用方负责落盘。
+//
+// 容器只是一个页面声明：包里没有可执行文件，平台只读清单拿名字，
+// 所以这里只写一条目录条目，不写 entry。包本身由调用方先解到
+// <配置目录>/plugins/<id>/（沿用插件包的解压流程）。
+//
+// 沿用「只种一次」语义：hub_core_seeded 一旦置位就不再回来，
+// 用户删掉容器后不会在下次启动时又冒出来。包不存在时不登记——宁可没有这一页，
+// 也不要留一个指向空目录的条目。
+func SeedContainer(c *Config, cfgDir string) bool {
+	if c.HubCoreSeeded {
+		return false
+	}
+	c.HubCoreSeeded = true
+	if hasPluginID(c.HubPlugins, DefaultContainerID) {
+		return true
+	}
+	dir := filepath.Join(cfgDir, "plugins", DefaultContainerID)
+	if _, err := os.Stat(filepath.Join(dir, manifestName)); err != nil {
+		return true
+	}
+	m := readManifestLite(dir)
+	name := m.Name
+	if name == "" {
+		name = DefaultContainerName
+	}
+	timeout := m.TimeoutSec
+	if timeout <= 0 {
+		timeout = DefaultPluginTimeout
+	}
+	c.HubPlugins = append(c.HubPlugins, HubPlugin{
+		ID:         DefaultContainerID,
+		Name:       name,
+		Kind:       kindRepoContainer,
+		Dir:        filepath.ToSlash(filepath.Join("plugins", DefaultContainerID)),
+		TimeoutSec: timeout,
+		Config:     map[string]string{},
+	})
+	return true
+}
+
 // manifestLite 只取种子阶段关心的几个字段。
 type manifestLite struct {
 	Name       string `json:"name"`
+	Kind       string `json:"kind"`
 	Entry      string `json:"entry"`
 	TimeoutSec int    `json:"timeout_sec"`
 }
@@ -344,6 +406,9 @@ func (c *Config) adoptPluginDirs(cfgDir string) bool {
 		}
 		m := readManifestLite(dir)
 		p.Dir = filepath.ToSlash(filepath.Join("plugins", p.ID))
+		if m.Kind != "" {
+			p.Kind = m.Kind
+		}
 		if m.Entry != "" {
 			p.Entry = m.Entry
 			p.Command = ""

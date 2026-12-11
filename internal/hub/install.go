@@ -91,9 +91,12 @@ func InstallZip(zipPath, root string) (Manifest, string, error) {
 		}
 	}
 
-	entry := filepath.Join(tmp, filepath.FromSlash(m.Entry))
-	if st, err := os.Stat(entry); err != nil || st.IsDir() {
-		return m, "", fmt.Errorf("包里没有 entry 指向的文件：%s", m.Entry)
+	// 容器没有可执行文件：entry 留空的包不检查这一项，只校验清单。
+	if m.Entry != "" {
+		entry := filepath.Join(tmp, filepath.FromSlash(m.Entry))
+		if st, err := os.Stat(entry); err != nil || st.IsDir() {
+			return m, "", fmt.Errorf("包里没有 entry 指向的文件：%s", m.Entry)
+		}
 	}
 
 	dest := filepath.Join(root, m.ID)
