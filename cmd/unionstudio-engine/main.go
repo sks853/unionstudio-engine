@@ -66,7 +66,7 @@ func main() {
 	}
 	// 首次运行把随程序发布的默认社区插件（魔塔）写进配置。它就是个普通插件，
 	// 用户可以停用或删除；删掉之后不会再被加回来，模型库退回「没有可用来源」。
-	if config.SeedDefaultPlugin(&cfg, defaultHubPluginExe()) {
+	if config.SeedDefaultPlugin(&cfg, filepath.Dir(*cfgPath), defaultHubPluginExe()) {
 		if err := config.Save(*cfgPath, cfg); err != nil {
 			log.Printf("写入默认社区插件失败: %v", err)
 		}
@@ -74,6 +74,12 @@ func main() {
 	if _, err := os.Stat(*cfgPath); os.IsNotExist(err) {
 		if err := config.Save(*cfgPath, cfg); err != nil {
 			log.Printf("写入默认配置失败: %v", err)
+		}
+	} else if cfg.Dirty() {
+		// Load 期间把老条目认领到了 plugins/<id>/，结构变化写回一次，
+		// 之后 config.json 里就能直接看出插件是包形态（带 dir / entry）。
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			log.Printf("回写插件目录失败: %v", err)
 		}
 	}
 

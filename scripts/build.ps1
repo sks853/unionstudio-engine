@@ -24,13 +24,18 @@ try {
     $size = [math]::Round((Get-Item "$OutDir/unionstudio-engine.exe").Length / 1MB, 2)
     Write-Host "完成: $OutDir/unionstudio-engine.exe  ($size MB)"
 
-    # 默认社区插件：和引擎放在同一个目录，由平台按文件名找到它。
-    # 它走的是和第三方插件完全相同的协议，编在引擎里会破坏「所有社区平等」这件事。
+    # 默认社区插件按「插件包」的目录形态发布：plugins/modelscope/ 里放可执行文件和清单，
+    # 平台启动时读清单拿参数定义，和第三方插件走完全相同的加载路径。
+    # 根目录仍留一份同名 exe，老配置里写的是文件名，换过来也能直接用。
     Write-Host "构建 unionstudio-hub-modelscope $version"
-    go build -trimpath -ldflags "-s -w" -o "$OutDir/unionstudio-hub-modelscope.exe" ./cmd/hub-modelscope
+    $plugDir = Join-Path $OutDir "plugins/modelscope"
+    New-Item -ItemType Directory -Force -Path $plugDir | Out-Null
+    go build -trimpath -ldflags "-s -w" -o "$plugDir/unionstudio-hub-modelscope.exe" ./cmd/hub-modelscope
     if ($LASTEXITCODE -ne 0) { throw "go build 插件失败" }
-    $psize = [math]::Round((Get-Item "$OutDir/unionstudio-hub-modelscope.exe").Length / 1MB, 2)
-    Write-Host "完成: $OutDir/unionstudio-hub-modelscope.exe  ($psize MB)"
+    Copy-Item -Force "$plugDir/unionstudio-hub-modelscope.exe" "$OutDir/unionstudio-hub-modelscope.exe"
+    Copy-Item -Force "packaging/hub-modelscope/plugin.json" "$plugDir/plugin.json"
+    $psize = [math]::Round((Get-Item "$plugDir/unionstudio-hub-modelscope.exe").Length / 1MB, 2)
+    Write-Host "完成: $OutDir/plugins/modelscope/  ($psize MB)"
 }
 finally {
     Pop-Location

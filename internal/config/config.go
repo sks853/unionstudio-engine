@@ -38,22 +38,40 @@ type Config struct {
 	// HubSeeded 记录「默认社区插件是否已经写过一次」。
 	// 用户删掉它之后不再自动加回来——删一次、重启一次又冒出来，等于不给删。
 	HubSeeded bool `json:"hub_seeded"`
+
+	// dirty 记录 Load 期间做过结构迁移（老条目认领到插件目录）。
+	// 迁移结果要写回磁盘，否则每次启动都要重算一遍，config.json 也看不出插件是包形态。
+	dirty bool
 }
 
-// HubPlugin 是一个外部模型库来源。平台按这份配置起子进程、走 JSON 协议，
-// 协议与接入方式见 docs/hub-plugins.md。
+// Dirty 表示 Load 期间改过结构，调用方应当把配置写回一次。
+func (c Config) Dirty() bool { return c.dirty }
+
+// HubPlugin 是一个模型社区插件。
+//
+// 两种形态并存：
+//   - 插件包（推荐）：Dir 指向解压目录，Entry 是目录里的可执行文件，
+//     Name / TimeoutSec / 配置项都来自包里的 plugin.json；
+//   - 老写法：直接写 Command（可执行文件或解释器）+ Args，不打包也能用。
 type HubPlugin struct {
 	// ID 是来源标识，会出现在接口参数里，只能用字母、数字、下划线和短横线。
 	ID string `json:"id"`
 	// Name 是界面上的展示名；留空用插件自己 describe 的名字。
 	Name string `json:"name"`
-	// Command 是要执行的文件；解释型语言在这里写解释器，Args 里写脚本路径。
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
-	// Env 是额外环境变量；Token 会以 HUB_TOKEN 传给插件。
-	Env        map[string]string `json:"env"`
-	Token      string            `json:"token"`
-	TimeoutSec int               `json:"timeout_sec"`
+	// Dir 是插件包目录，相对配置文件所在目录（如 plugins/modelscope）。
+	Dir string `json:"dir,omitempty"`
+	// Entry 是 Dir 里的可执行文件。
+	Entry string `json:"entry,omitempty"`
+	// Command 是老写法的可执行文件；Entry 为空时才用。
+	Command string   `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	// Env 是额外环境变量；插件配置项会另以 HUB_CFG_* 传入。
+	Env map[string]string `json:"env,omitempty"`
+	// Config 是插件在 plugin.json 里声明的配置项的值（令牌也在这里的 token 项）。
+	Config map[string]string `json:"config,omitempty"`
+	// Token 是旧版的单令牌字段，读取时并入 Config["token"]，之后不再写。
+	Token      string `json:"token,omitempty"`
+	TimeoutSec int    `json:"timeout_sec"`
 	// Disabled 为 true 时保留配置但不加载，方便临时停用。
 	Disabled bool `json:"disabled"`
 }
@@ -120,15 +138,28 @@ func Load(path string) (Config, error) {
 	cfg.HubDefault = strings.TrimSpace(raw.HubDefault)
 	cfg.HubPlugins = raw.HubPlugins
 	cfg.HubSeeded = raw.HubSeeded
-	// 旧配置把魔搭令牌单独放在 modelscope_token；现在魔搭也是个插件，
-	// 令牌跟着插件条目走，读进来就搬过去，免得用户以为令牌还在生效。
+	// 旧配置把魔搭令牌单独放在 modelscope_token；现在令牌是插件自己的配置项，
+	// 读进来就搬过去，免得用户以为令牌还在生效。
 	if cfg.ModelScopeToken != "" {
 		for i := range cfg.HubPlugins {
-			if cfg.HubPlugins[i].ID == DefaultHubSource && cfg.HubPlugins[i].Token == "" {
-				cfg.HubPlugins[i].Token = cfg.ModelScopeToken
+			if cfg.HubPlugins[i].ID == DefaultHubSource {
+				if cfg.HubPlugins[i].Config == nil {
+					cfg.HubPlugins[i].Config = map[string]string{}
+				}
+				if cfg.HubPlugins[i].Config["token"] == "" {
+					cfg.HubPlugins[i].Config["token"] = cfg.ModelScopeToken
+				}
 			}
 		}
 		cfg.ModelScopeToken = ""
+	}
+	// 老配置里的单令牌字段并入插件配置表；再尝试把「只写了命令」的老条目
+	// 认领到 plugins/<id>/ 下，让它们也能用上包里的参数面板。
+	for i := range cfg.HubPlugins {
+		migrateLegacyToken(&cfg.HubPlugins[i])
+	}
+	if cfg.adoptPluginDirs(filepath.Dir(path)) {
+		cfg.dirty = true
 	}
 	if raw.MaxInstances > 0 {
 		cfg.MaxInstances = raw.MaxInstances
@@ -213,8 +244,11 @@ func (c *Config) normalize() {
 // SeedDefaultPlugin 在首次运行时把随程序发布的默认社区插件写进配置。
 // 返回 true 表示配置有变化，调用方负责落盘。
 //
+// 优先认 plugins/<id>/plugin.json 这种打包形态（参数面板由清单提供）；
+// 目录不存在时退回「直接写可执行文件名」的老形态，保证单独放一个 exe 也能跑。
+//
 // 用户删掉它之后不会再被加回来：HubSeeded 一旦置位就一直保持。
-func SeedDefaultPlugin(c *Config, exeName string) bool {
+func SeedDefaultPlugin(c *Config, cfgDir, exeName string) bool {
 	if c.HubSeeded {
 		return false
 	}
@@ -222,17 +256,107 @@ func SeedDefaultPlugin(c *Config, exeName string) bool {
 	if hasPluginID(c.HubPlugins, DefaultHubSource) {
 		return true
 	}
-	c.HubPlugins = append(c.HubPlugins, HubPlugin{
-		ID:         DefaultHubSource,
-		Name:       DefaultHubName,
-		Command:    exeName,
-		TimeoutSec: DefaultPluginTimeout,
-		Env:        map[string]string{},
-	})
+	dir := filepath.Join(cfgDir, "plugins", DefaultHubSource)
+	if _, err := os.Stat(filepath.Join(dir, manifestName)); err == nil {
+		m := readManifestLite(dir)
+		name := m.Name
+		if name == "" {
+			name = DefaultHubName
+		}
+		entry := m.Entry
+		if entry == "" {
+			entry = exeName
+		}
+		timeout := m.TimeoutSec
+		if timeout <= 0 {
+			timeout = DefaultPluginTimeout
+		}
+		c.HubPlugins = append(c.HubPlugins, HubPlugin{
+			ID:         DefaultHubSource,
+			Name:       name,
+			Dir:        filepath.ToSlash(filepath.Join("plugins", DefaultHubSource)),
+			Entry:      entry,
+			TimeoutSec: timeout,
+			Config:     map[string]string{},
+		})
+	} else {
+		c.HubPlugins = append(c.HubPlugins, HubPlugin{
+			ID:         DefaultHubSource,
+			Name:       DefaultHubName,
+			Command:    exeName,
+			TimeoutSec: DefaultPluginTimeout,
+			Config:     map[string]string{},
+		})
+	}
 	if c.HubDefault == "" {
 		c.HubDefault = DefaultHubSource
 	}
 	return true
+}
+
+// manifestName 与 hub.ManifestName 一致；这里留一份避免 config 反向依赖 hub。
+const manifestName = "plugin.json"
+
+// manifestLite 只取种子阶段关心的几个字段。
+type manifestLite struct {
+	Name       string `json:"name"`
+	Entry      string `json:"entry"`
+	TimeoutSec int    `json:"timeout_sec"`
+}
+
+func readManifestLite(dir string) manifestLite {
+	var m manifestLite
+	b, err := os.ReadFile(filepath.Join(dir, manifestName))
+	if err != nil {
+		return m
+	}
+	_ = json.Unmarshal(b, &m)
+	return m
+}
+
+// migrateLegacyToken 把旧版单令牌字段并入插件配置表。
+func migrateLegacyToken(p *HubPlugin) {
+	if p.Token == "" {
+		return
+	}
+	if p.Config == nil {
+		p.Config = map[string]string{}
+	}
+	if p.Config["token"] == "" {
+		p.Config["token"] = p.Token
+	}
+	p.Token = ""
+}
+
+// adoptPluginDirs 把只写了命令的老条目认领到 plugins/<id>/：
+// 目录里有 plugin.json 就补上 Dir / Entry / 名字 / 超时，
+// 于是老配置也能直接用上包里的参数面板，不用手工重建。
+func (c *Config) adoptPluginDirs(cfgDir string) bool {
+	changed := false
+	for i := range c.HubPlugins {
+		p := &c.HubPlugins[i]
+		if p.Dir != "" || p.ID == "" {
+			continue
+		}
+		dir := filepath.Join(cfgDir, "plugins", p.ID)
+		if _, err := os.Stat(filepath.Join(dir, manifestName)); err != nil {
+			continue
+		}
+		m := readManifestLite(dir)
+		p.Dir = filepath.ToSlash(filepath.Join("plugins", p.ID))
+		if m.Entry != "" {
+			p.Entry = m.Entry
+			p.Command = ""
+		}
+		if p.Name == "" {
+			p.Name = m.Name
+		}
+		if m.TimeoutSec > 0 && p.TimeoutSec <= 0 {
+			p.TimeoutSec = m.TimeoutSec
+		}
+		changed = true
+	}
+	return changed
 }
 
 // DefaultHubSource 是随程序发布、默认启用的第一个模型社区插件的标识。
@@ -245,7 +369,7 @@ const DefaultHubName = "魔塔社区"
 // DefaultPluginTimeout 是插件的默认超时（秒）。
 const DefaultPluginTimeout = 30
 
-// cleanHubPlugins 丢掉没有 id 或没有 command 的条目，并对 id 去重。
+// cleanHubPlugins 丢掉既没有包目录也没有命令的条目，并对 id 去重。
 // 手改坏的配置不该让整个模型库打不开，坏的那条跳过就行。
 func cleanHubPlugins(in []HubPlugin) []HubPlugin {
 	out := make([]HubPlugin, 0, len(in))
@@ -254,7 +378,13 @@ func cleanHubPlugins(in []HubPlugin) []HubPlugin {
 		p.ID = strings.TrimSpace(p.ID)
 		p.Name = strings.TrimSpace(p.Name)
 		p.Command = strings.TrimSpace(p.Command)
-		if p.ID == "" || p.Command == "" || seen[p.ID] {
+		p.Dir = strings.TrimSpace(p.Dir)
+		p.Entry = strings.TrimSpace(p.Entry)
+		// 有包目录就按包来（Entry 缺了运行时再从清单读）；没有包目录必须有命令。
+		if p.Dir == "" && p.Command == "" {
+			continue
+		}
+		if p.ID == "" || seen[p.ID] {
 			continue
 		}
 		// 环境变量里的 key 不能带 = 或空，直接滤掉这种明显写坏的项。
@@ -442,8 +572,8 @@ func (c Config) Validate() error {
 		if !validPluginID(p.ID) {
 			return fmt.Errorf("来源标识 %q 不合法：只能用字母、数字、下划线和短横线", p.ID)
 		}
-		if strings.TrimSpace(p.Command) == "" {
-			return fmt.Errorf("来源 %s 没有填 command", p.ID)
+		if strings.TrimSpace(p.Dir) == "" && strings.TrimSpace(p.Command) == "" {
+			return fmt.Errorf("来源 %s 既没有插件目录也没有命令", p.ID)
 		}
 		if p.TimeoutSec < 1 || p.TimeoutSec > 600 {
 			return fmt.Errorf("来源 %s 的超时请填 1..600 秒", p.ID)

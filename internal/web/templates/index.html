@@ -92,6 +92,27 @@
   .dl-pop-head{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
   .dl-pop-head h3{margin:0;font-size:13px;font-weight:650}
   .dl-pop-body{overflow:auto;padding:10px 12px;max-height:calc(62vh - 44px)}
+  .plug-pop{width:460px;bottom:auto;top:88px;left:50%;transform:translateX(-50%);max-height:72vh}
+  .plug-pop .dl-pop-body{max-height:calc(72vh - 44px)}
+  /* 仓库页的插件面板标签：一个插件一个标签，空则整页只剩空态。 */
+  .hub-tabs{display:flex;gap:6px;padding:0 18px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .hub-tab{padding:6px 13px;border:1px solid var(--line2);border-radius:9px;background:transparent;
+           color:var(--muted);font-size:12.5px;cursor:pointer}
+  .hub-tab:hover{color:var(--text);border-color:#3a4a66}
+  .hub-tab.active{background:rgba(91,141,255,.14);border-color:rgba(91,141,255,.55);color:var(--text)}
+  .hub-tab .dot{width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:7px;background:var(--ok)}
+  .hub-tab.bad .dot{background:var(--err)}
+  .hub-none{padding:52px 18px;display:grid;gap:14px;justify-items:center}
+  /* 插件卡片：一行一个插件，参数入口在卡片上，不在别处。 */
+  .plug-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;
+            padding:12px 0;border-bottom:1px solid var(--line)}
+  .plug-row:last-child{border-bottom:0}
+  .plug-title{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600}
+  .plug-desc{color:var(--muted);font-size:12px;margin-top:3px}
+  .plug-meta{color:var(--muted);font-size:11px;margin-top:4px}
+  .plug-act{display:flex;gap:6px;flex:none}
+  .plug-tag{font:500 11px/1 var(--mono);color:var(--muted);border:1px solid var(--line2);
+            border-radius:6px;padding:3px 6px}
   .status-card{display:grid;gap:6px;justify-items:start}
   .status-card .pill{justify-content:flex-start;font-size:11px;padding:4px 9px;max-width:100%}
   .status-card .pill > span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -491,6 +512,16 @@
     <div class="dl-pop-body" id="jobsWrap"><div class="empty" data-i18n="暂无下载任务">暂无下载任务</div></div>
   </div>
 
+  <!-- 插件参数浮层：表单完全由插件包里的 plugin.json 决定，平台不预设字段。 -->
+  <div class="dl-pop plug-pop" id="plugPop" hidden>
+    <div class="dl-pop-head">
+      <h3 id="plugPopTitle">插件设置</h3>
+      <span style="flex:1"></span>
+      <button class="ghost sm" onclick="closePluginCfg()" title="关闭">✕</button>
+    </div>
+    <div class="dl-pop-body" id="plugPopBody"></div>
+  </div>
+
   <div class="workspace">
     <header class="top">
       <div>
@@ -619,13 +650,13 @@
   <section class="page" id="page-hub">
   <section class="panel">
     <div class="panel-head">
-      <h2 data-i18n="检索模型">检索模型</h2><span class="sub" data-i18n="从模型社区检索并下载到模型目录">从模型社区检索并下载到模型目录</span>
+      <h2 data-i18n="模型仓库">模型仓库</h2><span class="sub" data-i18n="每个社区插件一块面板">每个社区插件一块面板</span>
       <div class="right"><span class="pill" id="hubPill">未检索</span></div>
     </div>
-    <div class="hub">
+    <div class="hub-tabs" id="hubTabs"></div>
+    <div class="hub" id="hubBody">
       <div class="hub-list">
         <div class="hub-search">
-          <select id="hubSource" title="模型社区" onchange="onHubSourceChange()" style="flex:none;width:auto;min-width:110px"></select>
           <input type="search" id="hubQuery" data-i18n-ph="搜索模型…" placeholder="搜索模型…" onkeydown="if(event.key==='Enter')hubSearch()">
           <label class="tog" title="只检索 GGUF 仓库，USE 只能加载 GGUF"><input type="checkbox" id="hubGGUF" onchange="hubSearch()"><span data-i18n="仅 GGUF">仅 GGUF</span></label>
           <button class="primary" id="hubSearchBtn" onclick="hubSearch()" data-i18n="搜索">搜索</button>
@@ -636,6 +667,10 @@
       <div class="hub-detail" id="hubDetail">
         <div class="empty" data-i18n="从左侧选择一个模型查看详情">从左侧选择一个模型查看详情</div>
       </div>
+    </div>
+    <div class="hub-none" id="hubNone" hidden>
+      <div class="empty" data-i18n="还没有安装模型社区插件">还没有安装模型社区插件</div>
+      <div style="text-align:center"><button class="ghost" onclick="go('settings')" data-i18n="去设置安装">去设置安装</button></div>
     </div>
   </section>
   </section>
@@ -682,31 +717,13 @@
 
     <section class="panel">
       <div class="panel-head">
-        <h2 data-i18n="模型社区插件">模型社区插件</h2>
-        <span class="sub" data-i18n="用外部程序接入其它模型社区，保存后立即出现在仓库页的来源里">用外部程序接入其它模型社区，保存后立即出现在仓库页的来源里</span>
+        <h2 data-i18n="模型仓库插件">模型仓库插件</h2>
+        <span class="sub" data-i18n="模型仓库是平台的容器，社区以插件包接入，每个插件在仓库页占一块面板">模型仓库是平台的容器，社区以插件包接入，每个插件在仓库页占一块面板</span>
+        <div class="right"><button onclick="pickPluginZip()" data-i18n="安装插件…">安装插件…</button></div>
       </div>
       <div class="panel-body">
-        <div id="plugList"><div class="empty" data-i18n="还没有接入插件">还没有接入插件</div></div>
-        <div class="grid2" style="margin-top:14px">
-          <div class="field"><label data-i18n="标识">标识</label>
-            <input id="plug_id" placeholder="huggingface"></div>
-          <div class="field"><label data-i18n="显示名">显示名</label>
-            <input id="plug_name" placeholder="Hugging Face"></div>
-          <div class="field"><label data-i18n="命令">命令</label>
-            <input id="plug_cmd" placeholder="python"></div>
-          <div class="field"><label data-i18n="超时（秒）">超时（秒）</label>
-            <input id="plug_timeout" type="number" value="30"></div>
-        </div>
-        <div class="field"><label data-i18n="参数（每行一个）">参数（每行一个）</label>
-          <textarea id="plug_args" rows="2" placeholder="plugins/hf_hub.py"></textarea></div>
-        <div class="field"><label data-i18n="令牌">令牌</label>
-          <input id="plug_token" data-i18n-ph="留空表示不需要" placeholder="留空表示不需要"></div>
-        <div style="display:flex;gap:8px;margin-top:10px">
-          <button id="plug_submit" onclick="addPlugin()" data-i18n="添加插件">添加插件</button>
-          <button class="ghost" id="plug_cancel" onclick="cancelEditPlugin()" style="display:none">取消</button>
-        </div>
-        <div class="hint" data-i18n="插件协议见 docs/hub-plugins.md：读一行 JSON 请求，写一行 JSON 响应。">插件协议见 docs/hub-plugins.md：读一行 JSON 请求，写一行 JSON 响应。</div>
-        <div class="hint" data-i18n="魔塔社区也是插件：删掉它模型库就没有来源了；想加回来，命令填 unionstudio-hub-modelscope.exe。">魔塔社区也是插件：删掉它模型库就没有来源了；想加回来，命令填 unionstudio-hub-modelscope.exe。</div>
+        <div id="plugList"></div>
+        <input type="file" id="plugZip" accept=".zip,application/zip" multiple style="display:none" onchange="installPlugins(this)">
       </div>
     </section>
 
@@ -3876,139 +3893,165 @@ async function patchConfig(partial){
     max_instances: cur.max_instances,
     capacity_level: cur.capacity_level || "loose",
     load_timeout_sec: cur.load_timeout_sec,
-    download_dir: cur.download_dir || "",
-    // 这两项必须原样带上：POST 是全量覆盖，漏了就会把用户接好的插件清空。
-    hub_default: cur.hub_default || "",
-    hub_plugins: cur.hub_plugins || []
+    download_dir: cur.download_dir || ""
   };
   Object.assign(body, partial);
-  const j = await api("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  // plugins=keep：这次保存只管这些字段，插件列表由插件接口自己维护，
+  // 页面里那份旧快照不能覆盖掉刚装好或刚移除的结果。
+  const j = await api("/api/config?plugins=keep", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
   cfgCache = null;
   return j;
 }
 
-/* ---------- 模型社区插件 ---------- */
-// 插件本身是外部程序，界面只负责登记配置：保存后由后端重新加载来源。
-// 健康状态取自 /api/hub/sources，插件起不来时把原因原样显示出来。
-let hubHealth = {};
+/* ---------- 模型仓库插件 ---------- */
+// 插件是带清单的压缩包：平台只做解压、登记、按 plugin.json 渲染参数，
+// 至于这个社区叫什么、要哪些参数，是插件包自己的事。
+// 每个插件在仓库页占一块面板；全部移除后，仓库页只剩空态。
+let pluginList = [];
+
 async function loadPlugins(){
   const box = $("#plugList");
   if(!box) return;
   try {
-    const [c, src] = await Promise.all([fetchConfig(), api("/api/hub/sources")]);
-    hubHealth = {};
-    (src.sources || []).forEach(s => hubHealth[s.id] = s);
-    renderPlugins(c.hub_plugins || []);
+    const j = await api("/api/hub/plugins");
+    pluginList = j.plugins || [];
+    renderPlugins();
   } catch(e){ box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
 }
 
-function renderPlugins(list){
+function renderPlugins(){
   const box = $("#plugList");
   if(!box) return;
-  if(!list.length){ box.innerHTML = '<div class="empty">' + t("还没有接入插件") + '</div>'; return; }
-  box.innerHTML = list.map(p => {
-    const h = hubHealth[p.id] || {};
-    const disabled = !!p.disabled;
-    const failed = !disabled && !!h.error;
-    const st = disabled ? t("停用") : (failed ? t("加载失败") : t("已加载"));
-    const cls = disabled ? "" : (failed ? "bad" : "ok");
-    const cmd = [p.command].concat(p.args || []).join(" ");
-    return `<div class="row" style="align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)">
-        <span class="mono">${esc(p.id)}</span>
-        <span>${esc(p.name || "")}</span>
-        <span class="mono muted" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cmd)}</span>
-        <span class="pill ${cls}">${st}</span>
-        <button class="ghost sm" onclick="editPlugin(dec('${enc(p.id)}'))">${t("编辑")}</button>
-        <button class="ghost sm" onclick="togglePlugin(dec('${enc(p.id)}'))">${disabled ? t("启用") : t("停用")}</button>
-        <button class="ghost sm" onclick="removePlugin(dec('${enc(p.id)}'))">${t("删除")}</button>
-      </div>` + (failed ? `<div class="hint" style="color:var(--err)">${esc(h.error)}</div>` : "");
+  if(!pluginList.length){
+    box.innerHTML = '<div class="empty">' + t("还没有安装插件") + '</div>';
+    return;
+  }
+  box.innerHTML = pluginList.map(p => {
+    const st = p.disabled ? {c:"", txt:t("已停用")} : (p.error ? {c:"bad", txt:t("加载失败")} : {c:"ok", txt:t("已加载")});
+    const meta = [p.packaged ? (p.dir || "") : (p.entry || ""), (p.timeout_sec || 30) + "s"].filter(Boolean).join(" · ");
+    const hasCfg = p.fields && p.fields.length;
+    return `<div class="plug-row">
+      <div style="min-width:0">
+        <div class="plug-title">${esc(p.name || p.id)}
+          <span class="pill ${st.c}">${st.txt}</span>
+          ${p.version ? `<span class="plug-tag">v${esc(p.version)}</span>` : ""}
+        </div>
+        ${p.description ? `<div class="plug-desc">${esc(p.description)}</div>` : ""}
+        <div class="plug-meta mono">${esc(meta)}</div>
+        ${p.error ? `<div class="plug-desc" style="color:var(--err)">${esc(p.error)}</div>` : ""}
+      </div>
+      <div class="plug-act">
+        ${hasCfg ? `<button class="ghost sm" onclick="openPluginCfg(dec('${enc(p.id)}'))">${t("设置")}</button>` : ""}
+        <button class="ghost sm" onclick="togglePlugin(dec('${enc(p.id)}'), ${p.disabled ? "false" : "true"})">${p.disabled ? t("启用") : t("停用")}</button>
+        <button class="ghost sm danger" onclick="removePlugin(dec('${enc(p.id)}'))">${t("移除")}</button>
+      </div>
+    </div>`;
   }).join("");
 }
 
-async function savePlugins(list){
+function pickPluginZip(){
+  const el = $("#plugZip");
+  if(!el) return;
+  el.value = "";
+  el.click();
+}
+
+// installPlugins 把一个或多个 .zip 交给后端：解压、登记、立即探测。
+// 单个包失败不影响其它包，失败原因按文件名回显。
+async function installPlugins(input){
+  const files = Array.from(input.files || []);
+  if(!files.length) return;
+  const fd = new FormData();
+  files.forEach(f => fd.append("file", f, f.name));
   try {
-    await patchConfig({hub_plugins: list});
+    const r = await fetch("/api/hub/plugins/install", {method:"POST", body:fd});
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    const bad = j.failed || [];
+    if(bad.length) toast(bad.map(b => b.name + "：" + b.error).join("；"), "err");
+    else toast(t("已安装 {n} 个插件", {n: (j.installed || []).length}), "ok");
+    await loadPlugins();
+    await loadHubSources();
+  } catch(e){ toast(e.message, "err"); }
+  finally { input.value = ""; }
+}
+
+async function togglePlugin(id, disabled){
+  try {
+    await api("/api/hub/plugins/" + encodeURIComponent(id) + "/toggle", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({disabled: !!disabled})
+    });
+    await loadPlugins();
+    await loadHubSources();
+  } catch(e){ toast(e.message, "err"); }
+}
+
+async function removePlugin(id){
+  const p = pluginList.find(x => x.id === id) || {};
+  askConfirm(t("移除插件"), t("将从列表移除并删除插件目录：") + (p.name || id), async () => {
+    try {
+      const j = await api("/api/hub/plugins/" + encodeURIComponent(id), {method:"DELETE"});
+      if(j.notice) toast(j.notice, "err");
+      await loadPlugins();
+      await loadHubSources();
+    } catch(e){ toast(e.message, "err"); }
+  }, t("移除"));
+}
+
+// 插件参数面板：控件完全由插件包里的 plugin.json 决定。
+// 平台不预设字段，所以加一个社区不需要改平台代码。
+let cfgPluginId = "";
+function openPluginCfg(id){
+  const p = pluginList.find(x => x.id === id);
+  if(!p || !p.fields || !p.fields.length) return;
+  cfgPluginId = id;
+  $("#plugPopTitle").textContent = p.name || p.id;
+  $("#plugPopBody").innerHTML = p.fields.map(f => {
+    const cur = (p.config || {})[f.key] || "";
+    const fid = "cf_" + f.key;
+    let ctrl;
+    if(f.type === "bool"){
+      ctrl = `<label class="tog"><input type="checkbox" id="${fid}"${cur === "true" ? " checked" : ""}><span>${t("启用")}</span></label>`;
+    } else if(f.type === "select"){
+      ctrl = `<select id="${fid}">` + (f.options || []).map(o =>
+        `<option value="${escAttr(o.value)}"${o.value === cur ? " selected" : ""}>${esc(o.label || o.value)}</option>`).join("") + `</select>`;
+    } else {
+      const type = f.type === "password" ? "password" : "text";
+      ctrl = `<input id="${fid}" type="${type}" value="${escAttr(cur)}" placeholder="${escAttr(f.placeholder || "")}">`;
+    }
+    return `<div class="field"><label>${esc(f.label)}${f.required ? " *" : ""}</label>${ctrl}
+      ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ""}</div>`;
+  }).join("") + `<div style="display:flex;gap:8px;margin-top:12px">
+      <button onclick="savePluginCfg()">${t("保存")}</button>
+      <button class="ghost" onclick="closePluginCfg()">${t("取消")}</button>
+    </div>`;
+  $("#plugPop").hidden = false;
+}
+
+function closePluginCfg(){
+  $("#plugPop").hidden = true;
+  cfgPluginId = "";
+}
+
+async function savePluginCfg(){
+  const p = pluginList.find(x => x.id === cfgPluginId);
+  if(!p) return;
+  const body = {};
+  (p.fields || []).forEach(f => {
+    const el = $("#cf_" + f.key);
+    if(!el) return;
+    body[f.key] = f.type === "bool" ? (el.checked ? "true" : "false") : el.value;
+  });
+  try {
+    await api("/api/hub/plugins/" + encodeURIComponent(cfgPluginId) + "/config", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({config: body})
+    });
+    closePluginCfg();
     await loadPlugins();
     await loadHubSources();
     toast(t("已保存"), "ok");
   } catch(e){ toast(e.message, "err"); }
 }
-
-// 编辑态：正在改哪个插件。为空表示新增。
-// 编辑时令牌框留空，后端按标识沿用原值，改超时不会把私有仓库的钥匙弄丢。
-let editingPlugin = "";
-function editPlugin(id){
-  const c = cfgCache;
-  if(!c) return;
-  const p = (c.hub_plugins || []).find(x => x.id === id);
-  if(!p) return;
-  editingPlugin = id;
-  $("#plug_id").value = p.id;
-  $("#plug_id").disabled = true;
-  $("#plug_name").value = p.name || "";
-  $("#plug_cmd").value = p.command || "";
-  $("#plug_timeout").value = p.timeout_sec || 30;
-  $("#plug_args").value = (p.args || []).join("\n");
-  $("#plug_token").value = "";
-  $("#plug_token").setAttribute("data-i18n-ph", "留空表示不修改");
-  $("#plug_token").placeholder = t("留空表示不修改");
-  const btn = $("#plug_submit");
-  if(btn){ btn.textContent = t("保存"); btn.removeAttribute("data-i18n"); }
-  const cancel = $("#plug_cancel");
-  if(cancel) cancel.style.display = "";
-}
-
-function cancelEditPlugin(){
-  editingPlugin = "";
-  $("#plug_id").disabled = false;
-  ["plug_id","plug_name","plug_cmd","plug_args","plug_token"].forEach(k => { const el = $("#"+k); if(el) el.value = ""; });
-  $("#plug_timeout").value = 30;
-  $("#plug_token").setAttribute("data-i18n-ph", "留空表示不需要");
-  $("#plug_token").placeholder = t("留空表示不需要");
-  const btn = $("#plug_submit");
-  if(btn){ btn.textContent = t("添加插件"); btn.setAttribute("data-i18n", "添加插件"); }
-  const cancel = $("#plug_cancel");
-  if(cancel) cancel.style.display = "none";
-}
-
-async function addPlugin(){
-  const id = ($("#plug_id").value || "").trim();
-  const name = ($("#plug_name").value || "").trim();
-  const command = ($("#plug_cmd").value || "").trim();
-  const token = ($("#plug_token").value || "").trim();
-  const timeout = parseInt($("#plug_timeout").value, 10) || 30;
-  const args = ($("#plug_args").value || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  if(!/^[A-Za-z0-9_-]+$/.test(id) || id === "modelscope"){ toast(t("标识要填字母、数字、下划线或短横线"), "err"); return; }
-  if(!command){ toast(t("命令不能为空"), "err"); return; }
-  const c = cfgCache || await fetchConfig();
-  const list = (c.hub_plugins || []).slice();
-  const editing = editingPlugin;
-  if(!editing && list.some(p => p.id === id)){ toast(t("该标识已经存在"), "err"); return; }
-  const old = editing ? list.find(p => p.id === editing) : null;
-  const item = {
-    id: id, name: name, command: command, args: args,
-    token: token || (old ? old.token : ""),
-    timeout_sec: timeout,
-    env: (old && old.env) || {},
-    disabled: old ? !!old.disabled : false
-  };
-  const next = editing ? list.map(p => p.id === editing ? item : p) : list.concat([item]);
-  await savePlugins(next);
-  cancelEditPlugin();
-}
-
-async function togglePlugin(id){
-  const c = cfgCache || await fetchConfig();
-  const list = (c.hub_plugins || []).map(p => p.id === id ? Object.assign({}, p, {disabled: !p.disabled}) : p);
-  await savePlugins(list);
-}
-
-async function removePlugin(id){
-  if(!confirm(t("确定删除这个插件？"))) return;
-  const c = cfgCache || await fetchConfig();
-  await savePlugins((c.hub_plugins || []).filter(p => p.id !== id));
-}
-
 /* ---------- 下载位置 ---------- */
 // 下载落盘位置只在这里改；详情页与文件列表都读同一个值，不再各自写死第一个模型目录。
 async function loadDownloadDir(){
@@ -4460,54 +4503,111 @@ function rmModelDir(i){
 
 function openSettings(){ go("runtime"); }
 
-let hubSel = "";
-let hubDetail = null;
-let hubQ = "", hubPage = 1, hubTotal = 0, hubBusy = false;
-// hubSources 是当前加载的模型社区：内置魔搭 + 设置里接入的插件。
-// hubSourceId 为空表示用后端默认来源。
+// hubSources 是当前可用的社区插件，一个插件一块面板。
+// hubPanels 按插件保存各自的检索状态：切走再切回来，还是原来那一页。
 let hubSources = [], hubSourceId = "";
+// 当前面板的状态：检索词、结果、分页、选中仓库、详情，以及检索中标志。
+// 这些都是切面板时要保存 / 恢复的对象，必须显式声明——漏一个，hubSnapshot 一读就抛
+// ReferenceError，切换和记忆会一起失效。
+let hubTotal = 0, hubQ = "", hubPage = 1, hubSel = "", hubDetail = null, hubBusy = false;
+const hubPanels = new Map();
 
 // hubSrcParam 返回拼接在接口地址后面的来源参数；没选来源时不带。
 function hubSrcParam(sep){
   return hubSourceId ? (sep || "&") + "source=" + encodeURIComponent(hubSourceId) : "";
 }
 
-// loadHubSources 取一次来源列表并填进下拉框。
-// 插件加载失败也照样列出来，选中时能直接看到失败原因。
+// loadHubSources 取一次来源列表并画标签条。
+// 加载失败的插件也留一个标签，点开能看到失败原因，而不是整块消失。
 async function loadHubSources(){
   try {
     const j = await api("/api/hub/sources");
     hubSources = j.sources || [];
-    if(!hubSources.some(s => s.id === hubSourceId)) hubSourceId = j["default"] || (hubSources[0] && hubSources[0].id) || "";
-    const sel = $("#hubSource");
-    if(!sel) return;
-    sel.innerHTML = hubSources.map(s => {
-      const label = s.name || s.id;
-      return `<option value="${escAttr(s.id)}"${s.id===hubSourceId?" selected":""}>${esc(label)}</option>`;
-    }).join("") || `<option value="">${t("没有可用来源")}</option>`;
-    // 一个插件都没有（或都被删/停用）时，检索区整块停用，别让用户点了搜索才看到报错。
+    if(!hubSources.some(s => s.id === hubSourceId)){
+      hubSourceId = j["default"] || (hubSources[0] && hubSources[0].id) || "";
+    }
     const empty = hubSources.length === 0;
+    const body = $("#hubBody"), none = $("#hubNone");
+    if(body) body.hidden = empty;
+    if(none) none.hidden = !empty;
     const btn = $("#hubSearchBtn"), inp = $("#hubQuery");
     if(btn) btn.disabled = empty;
     if(inp) inp.disabled = empty;
     if(empty){
-      $("#hubWrap").innerHTML = '<div class="empty">' + t("还没有可用的模型社区，请到设置里添加插件") + '</div>';
       $("#hubPill").textContent = t("没有可用来源");
+      const box = $("#hubTabs");
+      if(box){ box.innerHTML = ""; box.style.display = "none"; }
+      return;
     }
+    renderHubTabs();
+    restoreHubPanel(hubSourceId);
   } catch(e){}
 }
 
-function onHubSourceChange(){
-  const sel = $("#hubSource");
-  hubSourceId = sel ? sel.value : "";
-  hubModels = []; hubTotal = 0; hubQ = ""; hubPage = 1;
-  $("#hubWrap").innerHTML = '<div class="empty">' + t("输入关键词检索模型") + '</div>';
-  $("#hubDetail").innerHTML = '<div class="empty">' + t("从左侧选择一个模型查看详情") + '</div>';
-  $("#hubPill").textContent = t("未检索");
-  const q = $("#hubQuery").value.trim();
-  if(q) hubSearch();
+function renderHubTabs(){
+  const box = $("#hubTabs");
+  if(!box) return;
+  box.style.display = hubSources.length ? "" : "none";
+  box.innerHTML = hubSources.map(s => {
+    const bad = s.error ? " bad" : "";
+    const act = s.id === hubSourceId ? " active" : "";
+    const title = s.error || (s.name || s.id);
+    return `<button class="hub-tab${act}${bad}" title="${escAttr(title)}" onclick="switchHub(dec('${enc(s.id)}'))"><span class="dot"></span>${esc(s.name || s.id)}</button>`;
+  }).join("");
 }
 
+// hubSnapshot / hubRestore 是每个面板的「记忆」：检索词、结果、选中仓库、滚动内容都在里面。
+function hubSnapshot(){
+  return {
+    models: hubModels, total: hubTotal, q: hubQ, page: hubPage, sel: hubSel, detail: hubDetail,
+    wrap: $("#hubWrap").innerHTML, detailHTML: $("#hubDetail").innerHTML,
+    foot: $("#hubFoot").innerHTML, footShow: $("#hubFoot").style.display !== "none",
+    query: $("#hubQuery").value, gguf: $("#hubGGUF").checked, pill: $("#hubPill").textContent
+  };
+}
+
+function hubRestore(st){
+  hubModels = st.models || []; hubTotal = st.total || 0; hubQ = st.q || "";
+  hubPage = st.page || 1; hubSel = st.sel || ""; hubDetail = st.detail || null;
+  $("#hubWrap").innerHTML = st.wrap;
+  $("#hubDetail").innerHTML = st.detailHTML;
+  $("#hubFoot").innerHTML = st.foot || "";
+  $("#hubFoot").style.display = st.footShow ? "" : "none";
+  $("#hubQuery").value = st.query || "";
+  $("#hubGGUF").checked = !!st.gguf;
+  $("#hubPill").textContent = st.pill || t("未检索");
+}
+
+function resetHubPanel(){
+  hubModels = []; hubTotal = 0; hubQ = ""; hubPage = 1; hubSel = ""; hubDetail = null;
+  const src = hubSources.find(s => s.id === hubSourceId);
+  if(src && src.error){
+    $("#hubWrap").innerHTML = '<div class="empty">' + esc(src.error) + '</div>';
+    $("#hubDetail").innerHTML = '<div class="empty">' + t("从左侧选择一个模型查看详情") + '</div>';
+    $("#hubPill").textContent = t("加载失败");
+  } else {
+    $("#hubWrap").innerHTML = '<div class="empty">' + t("输入关键词检索模型") + '</div>';
+    $("#hubDetail").innerHTML = '<div class="empty">' + t("从左侧选择一个模型查看详情") + '</div>';
+    $("#hubPill").textContent = t("未检索");
+  }
+  $("#hubFoot").innerHTML = "";
+  $("#hubFoot").style.display = "none";
+  $("#hubQuery").value = "";
+}
+
+function restoreHubPanel(id){
+  const st = hubPanels.get(id);
+  if(st) hubRestore(st); else resetHubPanel();
+}
+
+// switchHub 切面板：先把当前面板存起来，再恢复目标面板。
+function switchHub(id){
+  if(!id || id === hubSourceId) return;
+  if(hubSourceId) hubPanels.set(hubSourceId, hubSnapshot());
+  hubSourceId = id;
+  renderHubTabs();
+  restoreHubPanel(id);
+}
 function hubSourceLabel(){
   const s = hubSources.find(x => x.id === hubSourceId);
   return s ? (s.name || s.id) : hubSourceId;

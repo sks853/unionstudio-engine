@@ -22,11 +22,13 @@ const pluginProtocol = 1
 
 // PluginSpec 是一个外部来源的全部配置，来自 config.HubPlugins。
 type PluginSpec struct {
-	ID         string
-	Name       string
-	Command    string
-	Args       []string
-	Env        map[string]string
+	ID      string
+	Name    string
+	Command string
+	Args    []string
+	Env     map[string]string
+	// Config 是插件自己在 plugin.json 里声明的配置项的值。
+	Config     map[string]string
 	Token      string
 	TimeoutSec int
 }
@@ -362,18 +364,38 @@ func (p *PluginSource) call(ctx context.Context, req pluginReq) (*pluginResp, er
 	return &resp, nil
 }
 
-// envPairs 把配置里的环境变量与 Token 铺平。
-// Token 固定走 HUB_TOKEN，插件作者不用为每个社区各写一个字段名。
+// envPairs 把配置里的环境变量与插件配置帧平。
+//
+// 约定的三个出口：
+//   - 每个配置项一份 HUB_CFG_<KEY>（KEY 大写），插件读环境变量即可，不必解 JSON；
+//   - 完整一份 HUB_CONFIG（JSON），有嵌套或需要整体处理的插件用这个；
+//   - token 项另给一份 HUB_TOKEN，它是各家社区最普遍的一个参数。
 func (p *PluginSource) envPairs() []string {
-	out := make([]string, 0, len(p.spec.Env)+1)
+	out := make([]string, 0, len(p.spec.Env)+len(p.spec.Config)+2)
 	for k, v := range p.spec.Env {
 		if strings.TrimSpace(k) == "" {
 			continue
 		}
 		out = append(out, k+"="+v)
 	}
-	if p.spec.Token != "" {
-		out = append(out, "HUB_TOKEN="+p.spec.Token)
+	for k, v := range p.spec.Config {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k == "" {
+			continue
+		}
+		out = append(out, "HUB_CFG_"+strings.ToUpper(k)+"="+v)
+	}
+	if len(p.spec.Config) > 0 {
+		if b, err := json.Marshal(p.spec.Config); err == nil {
+			out = append(out, "HUB_CONFIG="+string(b))
+		}
+	}
+	tok := p.spec.Token
+	if tok == "" {
+		tok = p.spec.Config["token"]
+	}
+	if tok != "" {
+		out = append(out, "HUB_TOKEN="+tok)
 	}
 	return out
 }

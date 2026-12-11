@@ -31,7 +31,7 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
 | `max_instances` | int | 0 | 0 表示不限；上限 64 |
 | `capacity_level` | string | `loose` | `none` / `loose` / `normal` / `cautious` / `strict` |
 | `load_timeout_sec` | int | 240 | 10–3600 |
-| `modelscope_token` | string | 空 | 已废弃：读入时自动搬到 `modelscope` 插件的 `token` 上，新的填写位置在设置页的插件条目里 |
+| `modelscope_token` | string | 空 | 已废弃：读入时自动搬到 `modelscope` 插件配置的 `token` 项上，新的填写位置在设置页的插件参数面板里 |
 | `download_dir` | string | 空 | 空表示用 `model_dirs` 的第一个；填写时必须是模型目录之下的绝对路径 |
 | `hub_default` | string | `modelscope` | 默认模型库来源标识；指向被停用或不存在的来源时置空，由界面选列表第一个 |
 | `hub_plugins` | object[] | 空 | 模型社区插件（含随程序发布的魔塔），见下文与 [hub-plugins.md](hub-plugins.md) |
@@ -112,7 +112,9 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
 
 ### `hub_default` 与 `hub_plugins`
 
-模型仓库页的来源全部是插件，没有内置特权来源。首次运行会自动写入随程序发布的魔塔社区插件：
+模型仓库页的来源全部是插件，没有内置特权来源。首次运行会自动写入随程序发布的魔塔社区插件，
+默认是**插件包**形态（`dir` 指向解压目录，`entry` 是目录里的可执行文件，参数定义来自包里的
+`plugin.json`）：
 
 ```json
 {
@@ -122,20 +124,9 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
     {
       "id": "modelscope",
       "name": "魔塔社区",
-      "command": "unionstudio-hub-modelscope.exe",
-      "args": [],
-      "env": {},
-      "token": "",
-      "timeout_sec": 30,
-      "disabled": false
-    },
-    {
-      "id": "huggingface",
-      "name": "Hugging Face",
-      "command": "python",
-      "args": ["plugins/hf_hub.py"],
-      "env": {},
-      "token": "",
+      "dir": "plugins/modelscope",
+      "entry": "unionstudio-hub-modelscope.exe",
+      "config": { "token": "" },
       "timeout_sec": 30,
       "disabled": false
     }
@@ -143,12 +134,30 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
 }
 ```
 
+不打包也能接，直接写命令即可（没有清单，也就没有参数面板）：
+
+```json
+{
+  "id": "huggingface",
+  "name": "Hugging Face",
+  "command": "python",
+  "args": ["plugins/hf_hub.py"],
+  "env": {},
+  "token": "",
+  "timeout_sec": 30,
+  "disabled": false
+}
+```
+
+- `dir` 相对配置文件所在目录，`entry` 是 `dir` 里的可执行文件；两者通常由「安装插件包」或
+  启动时的自动认领写入，不用手改。
 - `command` 只写文件名（不含路径分隔符）时，先到引擎所在目录找，找不到再交给 `PATH`。所以整个目录换位置不影响随包插件。
+- 有 `dir` 时按包执行，`command` 被忽略；两者都没有的条目会被跳过。
 - `id` 只能用字母、数字、`_`、`-`；重复的 `id` 只保留第一条。
-- `command` 为空或 `id` 为空的条目会被跳过，不会让整份配置失效。
 - `timeout_sec` 越界按 1–600 收敛。
-- `token` 打码显示、原样回传时保留本机值；留空保存同样保留原值，改超时不会把凭据冲掉。插件进程通过环境变量 `HUB_TOKEN` 拿到它。
-- `disabled` 为真时保留配置但不加载；停用的插件不出现在仓库页的来源下拉里。
+- `config` 是插件清单里声明的参数值；凭据类字段打码显示、原样回传或留空时保留本机值，改别的参数不会把凭据冲掉。插件进程通过 `HUB_CFG_<KEY>`、`HUB_CONFIG`、`HUB_TOKEN` 拿到它们。
+- 旧版的单令牌字段 `token` 在读取时并入 `config.token`，之后不再写回。
+- `disabled` 为真时保留配置但不加载；停用的插件不出现在仓库页的来源标签条里。
 - `hub_default` 指向被停用或已删除的插件时置空，界面自动选列表里的第一个。把所有插件删掉，仓库页就显示「没有可用来源」，本地功能不受影响。
 - `hub_seeded` 只由首次运行写入，保存设置与导入配置都沿用本机值；它保证「删掉的默认插件不会自己回来」。
 
@@ -178,10 +187,9 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
     {
       "id": "modelscope",
       "name": "魔塔社区",
-      "command": "unionstudio-hub-modelscope.exe",
-      "args": [],
-      "env": {},
-      "token": "",
+      "dir": "plugins/modelscope",
+      "entry": "unionstudio-hub-modelscope.exe",
+      "config": { "token": "" },
       "timeout_sec": 30,
       "disabled": false
     }

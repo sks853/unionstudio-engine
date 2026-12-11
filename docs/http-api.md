@@ -44,6 +44,7 @@ curl http://localhost:8099/api/status
 | 运行时 | `GET /api/runtimes`、`POST /api/runtimes/select` |
 | 实例 | `GET /api/instances`、`POST /api/instances`、`POST /api/instances/batch`、`DELETE /api/instances/{id}`、`GET /api/instances/{id}/logs` |
 | 模型仓库 | `GET /api/hub/sources`、`GET /api/hub/search`、`GET /api/hub/detail`、`GET /api/hub/files`、`GET /api/hub/siblings`、`GET /api/hub/logo` |
+| 社区插件 | `GET /api/hub/plugins`、`POST /api/hub/plugins/install`、`POST /api/hub/plugins/{id}/config`、`POST /api/hub/plugins/{id}/toggle`、`DELETE /api/hub/plugins/{id}` |
 | 下载 | `GET /api/hub/downloads`、`POST /api/hub/downloads`、`POST /api/hub/downloads/{id}/cancel`、`POST /api/hub/downloads/{id}/delete`、`DELETE /api/hub/downloads` |
 | 配置 | `GET /api/config`、`POST /api/config`、`GET /api/config/export`、`POST /api/config/import` |
 | 目录选择 | `POST /api/dialog/folder` |
@@ -398,8 +399,8 @@ curl http://localhost:8099/api/status
 
 ## 10. 模型仓库
 
-这些接口访问模型社区。内置来源是魔塔（ModelScope），其它社区通过插件接入（见
-[hub-plugins.md](hub-plugins.md)）。所有接口都接受 `source` 参数指定来源，不传就用默认来源；
+这些接口访问模型社区。所有来源都是插件，随包的魔塔（ModelScope）只是其中一个，接入方式见
+[hub-plugins.md](hub-plugins.md)。所有接口都接受 `source` 参数指定来源，不传就用默认来源；
 来源标识不存在时返回 400 和 `code: "source_not_found"`。
 
 上游连续失败时该来源进入冷却，期间返回离线提示（`code: "offline"`），不做无意义重试。
@@ -435,6 +436,59 @@ curl http://localhost:8099/api/status
 
 `enabled` 为假时 `error` 说明哪里配错了。`capable` 是这个来源支持的操作：只有
 `search`/`files`/`resolve` 是必须的，`detail`/`siblings`/`logo` 缺了只影响详情页的增强展示。
+
+### 社区插件管理
+
+`GET /api/hub/plugins` 返回全部插件；参数面板按这里返回的 `fields` 渲染，装的是哪一版、有没有
+加载起来、失败原因也都在这里：
+
+```json
+{
+  "root": "<配置目录>/plugins",
+  "plugins": [
+    {
+      "id": "modelscope",
+      "name": "魔塔社区",
+      "version": "1.0.0",
+      "description": "在魔塔社区（ModelScope）检索 GGUF 模型…",
+      "dir": "plugins/modelscope",
+      "entry": "unionstudio-hub-modelscope.exe",
+      "timeout_sec": 30,
+      "disabled": false,
+      "packaged": true,
+      "loaded": true,
+      "error": "",
+      "fields": [
+        { "key": "token", "label": "访问令牌", "type": "password", "placeholder": "可留空", "hint": "…", "required": false }
+      ],
+      "config": { "token": "***a1b2" }
+    }
+  ]
+}
+```
+
+`packaged` 为假表示这是只写了命令的老条目，没有清单也就没有 `fields`。`config` 里的凭据按名字
+识别后打码（`***` 加末四位）。
+
+`POST /api/hub/plugins/install` 接收 `multipart/form-data`，字段名 `file`，可以带多个包。
+每个 `id` 装到 `<配置目录>/plugins/<id>/`，同一个 `id` 再装一次就是升级，已填参数与停用状态
+保留。返回：
+
+```json
+{
+  "installed": [{ "id": "modelscope", "name": "魔塔社区", "version": "1.0.0" }],
+  "failed": [{ "name": "broken.zip", "error": "包里没有 plugin.json" }]
+}
+```
+
+单个包失败不影响其它包；一个都没收到返回 400。
+
+`POST /api/hub/plugins/{id}/config` 保存插件自己的参数：请求体 `{"config":{"token":"…"}}`。
+**留空或回传上面那个打码值都表示「沿用原值」**，所以改别的参数不会把令牌抹掉。参数以
+`HUB_CFG_<KEY>`、`HUB_CONFIG`、`HUB_TOKEN` 三种方式传给插件进程。
+
+`POST /api/hub/plugins/{id}/toggle` 请求体 `{"disabled":true}`；`DELETE /api/hub/plugins/{id}`
+从列表移除并删除 `plugins/` 下的目录，目录删不掉时返回 `notice` 说明原因，配置已经落地。
 
 ### `GET /api/hub/search?q=&size=&page=`
 
@@ -593,7 +647,7 @@ curl http://localhost:8099/api/status
 
 ### `GET /api/config`
 
-返回当前配置全文，结构见《配置说明》。`modelscope_token` 返回的是**打码值**（形如首尾保留、中间替换为 `***`），原样提交回来时服务端会保留本机真实令牌，不会写进打码字符串。只有导出文件才需要绝对不含令牌，所以两处都不暴露明文。
+返回当前配置全文，结构见《配置说明》。`modelscope_token` 与插件 `config` 里的凭据字段返回的都是**打码值**（形如 `***` 加末四位），原样提交回来时服务端会保留本机真实值，不会写进打码字符串。只有导出文件才需要绝对不含令牌，所以两处都不暴露明文。
 
 ### `POST /api/config`
 
@@ -604,6 +658,9 @@ curl http://localhost:8099/api/status
 ```
 
 成功返回 `{"ok":true,"config":{...}}`。`listen` 变化时额外带 `notice`，提示需要重启才生效。校验失败返回 400，`error` 以「配置不合法: 」开头。
+
+带 `?plugins=keep` 时这次保存不碰插件列表与默认来源：设置页只改监听地址、目录这类字段，
+不该把刚装好或刚移除的插件覆盖成页面里的旧快照。插件本身用 `/api/hub/plugins/*` 管理。
 
 ### `GET /api/config/export`
 

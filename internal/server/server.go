@@ -60,7 +60,7 @@ type Server struct {
 func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit, builtAt string) *Server {
 	mgr.SetCapacityLevel(engine.ParseLevel(cfg.CapacityLevel))
 	reg := hub.NewRegistry()
-	reg.Replace(buildSources(cfg), cfg.HubDefault)
+	reg.Replace(buildSources(cfg, filepath.Dir(cfgPath)), cfg.HubDefault)
 	return &Server{
 		cfgPath: cfgPath,
 		version: version,
@@ -79,18 +79,20 @@ func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit
 
 // buildSources 组装来源列表：全部来自配置里的插件，没有内置特权来源。
 // 停用的插件不加载；探测失败不摘掉它，界面上能看到「哪条配置没加载起来」，改完保存即可生效。
-func buildSources(cfg config.Config) []hub.Source {
+func buildSources(cfg config.Config, cfgDir string) []hub.Source {
 	srcs := make([]hub.Source, 0, len(cfg.HubPlugins))
 	for _, p := range cfg.HubPlugins {
 		if p.Disabled {
 			continue
 		}
+		cmd, args := pluginCommand(p, cfgDir)
 		ps := hub.NewPluginSource(hub.PluginSpec{
 			ID:         p.ID,
 			Name:       p.Name,
-			Command:    resolvePluginCommand(p.Command),
-			Args:       p.Args,
+			Command:    cmd,
+			Args:       args,
 			Env:        p.Env,
+			Config:     p.Config,
 			Token:      p.Token,
 			TimeoutSec: p.TimeoutSec,
 		})
@@ -101,6 +103,23 @@ func buildSources(cfg config.Config) []hub.Source {
 		srcs = append(srcs, ps)
 	}
 	return srcs
+}
+
+// pluginCommand 算出插件该执行什么：
+// 打包形态是 <配置目录>/<Dir>/<Entry>，老形态走命令名解析。
+func pluginCommand(p config.HubPlugin, cfgDir string) (string, []string) {
+	if p.Dir != "" {
+		entry := p.Entry
+		if entry == "" {
+			if m, err := hub.ReadManifest(filepath.Join(cfgDir, filepath.FromSlash(p.Dir))); err == nil {
+				entry = m.Entry
+			}
+		}
+		if entry != "" {
+			return filepath.Join(cfgDir, filepath.FromSlash(p.Dir), filepath.FromSlash(entry)), p.Args
+		}
+	}
+	return resolvePluginCommand(p.Command), p.Args
 }
 
 // resolvePluginCommand 让配置里只写文件名（如 unionstudio-hub-modelscope.exe）
@@ -170,6 +189,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/instances/{id}", s.handleRemove)
 	mux.HandleFunc("GET /api/instances/{id}/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/hub/sources", s.handleHubSources)
+	mux.HandleFunc("GET /api/hub/plugins", s.handlePluginsList)
+	mux.HandleFunc("POST /api/hub/plugins/install", s.handlePluginInstall)
+	mux.HandleFunc("DELETE /api/hub/plugins/{id}", s.handlePluginRemove)
+	mux.HandleFunc("POST /api/hub/plugins/{id}/config", s.handlePluginConfig)
+	mux.HandleFunc("POST /api/hub/plugins/{id}/toggle", s.handlePluginToggle)
 	mux.HandleFunc("GET /api/hub/search", s.handleHubSearch)
 	mux.HandleFunc("GET /api/hub/logo", s.handleHubLogo)
 	mux.HandleFunc("GET /api/hub/siblings", s.handleHubSiblings)
@@ -1648,9 +1672,27 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	cfg.ModelScopeToken = maskToken(cfg.ModelScopeToken)
 	// 插件凭据同样不该出现在页面源码里。
-	for i := range cfg.HubPlugins {
-		cfg.HubPlugins[i].Token = maskToken(cfg.HubPlugins[i].Token)
+	//
+	// 这里必须换成自己的切片：cfg 只是结构体拷贝，HubPlugins 仍指向同一块底层数组，
+	// 就地改会把打码值写回 s.cfg，之后任何一次保存都会把 "abc***34" 当成令牌落盘，
+	// 真正的凭据也就丢了。
+	plugins := make([]config.HubPlugin, len(cfg.HubPlugins))
+	copy(plugins, cfg.HubPlugins)
+	for i := range plugins {
+		if len(plugins[i].Config) == 0 {
+			continue
+		}
+		masked := make(map[string]string, len(plugins[i].Config))
+		for k, v := range plugins[i].Config {
+			if isSecretField(k) && v != "" {
+				masked[k] = maskToken(v)
+				continue
+			}
+			masked[k] = v
+		}
+		plugins[i].Config = masked
 	}
+	cfg.HubPlugins = plugins
 	writeJSON(w, http.StatusOK, cfg)
 }
 
@@ -1660,7 +1702,7 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return
 	}
-	resp, err := s.applyConfig(in)
+	resp, err := s.applyConfigKeep(in, r.URL.Query().Get("plugins") == "keep")
 	if err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, errConfigInvalid) {
@@ -1678,12 +1720,24 @@ var errConfigInvalid = errors.New("配置不合法")
 // applyConfig 是唯一的落盘入口：保存设置和导入配置都走这里，
 // 免得两条路径各写一遍，早晚有一边忘了重建 hub 客户端或漏了探测。
 func (s *Server) applyConfig(in config.Config) (map[string]any, error) {
+	return s.applyConfigKeep(in, false)
+}
+
+// applyConfigKeep 是落盘主流程。keepPlugins=true 表示这次保存与插件无关：
+// 设置页只改监听地址、目录这些字段时不该顺带把插件列表覆盖成页面里的旧快照，
+// 否则刚装好的插件会被上一次载入的配置顶掉。
+func (s *Server) applyConfigKeep(in config.Config, keepPlugins bool) (map[string]any, error) {
 	s.mu.Lock()
 	token := s.cfg.ModelScopeToken
 	oldListen := s.cfg.Listen
 	oldPlugins := append([]config.HubPlugin(nil), s.cfg.HubPlugins...)
+	oldDefault := s.cfg.HubDefault
 	seeded := s.cfg.HubSeeded
 	s.mu.Unlock()
+	if keepPlugins {
+		in.HubPlugins = oldPlugins
+		in.HubDefault = oldDefault
+	}
 	// hub_seeded 是内部状态，只由首次运行写入。保存设置或导入配置都不该把它重置，
 	// 否则用户删掉的默认社区插件会在下次启动时又冒出来。
 	in.HubSeeded = seeded
@@ -1691,18 +1745,47 @@ func (s *Server) applyConfig(in config.Config) (map[string]any, error) {
 	if strings.Contains(in.ModelScopeToken, "***") {
 		in.ModelScopeToken = token
 	}
-	// 插件凭据同理：按来源 id 找回原值，用户没动就还是那把钥匙。
-	// 令牌框留空也算「没动」——否则改个超时时间就把私有仓库的钥匙弄丢了。
-	for i := range in.HubPlugins {
-		p := &in.HubPlugins[i]
-		if p.Token != "" && !strings.Contains(p.Token, "***") {
+	// 插件凭据同理：按插件 id 找回原值，用户没动就还是那把钥匙。
+	// 令牌框留空或回传打码值也算「没动」——否则改个别的参数就把私有仓库的钥匙弄丢了。
+	//
+	// in.HubPlugins 可能和 s.cfg 共用底层数组与 map（安装、停用都是拷结构体后直接改），
+	// 下面要就地改写凭据，先换成自己的副本，免得把手里的内存状态改脏。
+	plugins := make([]config.HubPlugin, len(in.HubPlugins))
+	copy(plugins, in.HubPlugins)
+	for i := range plugins {
+		if plugins[i].Config == nil {
 			continue
 		}
-		p.Token = ""
-		for _, old := range oldPlugins {
-			if old.ID == p.ID {
-				p.Token = old.Token
+		m := make(map[string]string, len(plugins[i].Config))
+		for k, v := range plugins[i].Config {
+			m[k] = v
+		}
+		plugins[i].Config = m
+	}
+	in.HubPlugins = plugins
+	for i := range in.HubPlugins {
+		p := &in.HubPlugins[i]
+		if p.Config == nil {
+			p.Config = map[string]string{}
+		}
+		var old map[string]string
+		for _, o := range oldPlugins {
+			if o.ID == p.ID {
+				old = o.Config
 				break
+			}
+		}
+		for k, v := range p.Config {
+			if !isSecretField(k) {
+				continue
+			}
+			if v != "" && !strings.Contains(v, "***") {
+				continue
+			}
+			if ov, ok := old[k]; ok && ov != "" {
+				p.Config[k] = ov
+			} else {
+				delete(p.Config, k)
 			}
 		}
 	}
@@ -1759,7 +1842,7 @@ func (s *Server) applyConfig(in config.Config) (map[string]any, error) {
 	}
 	// 只换底层来源，不重建下载队列：重建会把正在跑和排队的任务从列表里抹掉，
 	// 用户既看不到进度也没法取消。
-	s.hubs.Replace(buildSources(in), in.HubDefault)
+	s.hubs.Replace(buildSources(in, filepath.Dir(s.cfgPath)), in.HubDefault)
 	// 配置变了（尤其是路径），缓存的探测结果不可信，这里重新探测一次。
 	// 配置本身在上面已经落盘，探测只更新 runtime-cache.json。
 	s.DetectRuntimes(true)
