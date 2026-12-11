@@ -540,6 +540,7 @@ var loadStages = []struct {
 	pct   int
 	phase string
 }{
+	// 精简日志（随发行版分发的 llama.cpp 构建走这条）
 	{"server_setup", 6, "spawn"},
 	{"load_model: loading model", 18, "metadata"},
 	{"threadpool init", 30, "metadata"},
