@@ -1251,12 +1251,6 @@ func (s *Server) handleExportConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg
 	s.mu.Unlock()
 	now := time.Now()
-	// 令牌不进导出文件：这份文件天生是用来拷来拷去、发给别人看的，
-	// 把密钥写进去再让用户自己记得删，迟早会漏。
-	// 用 *** 占位表示"这台机器上有令牌，导入时沿用本机的"。
-	if cfg.ModelScopeToken != "" {
-		cfg.ModelScopeToken = "***"
-	}
 	doc := exportDoc{
 		Export: exportMeta{
 			Product:      "UnionStudio Engine",
@@ -1362,8 +1356,8 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	cur := s.cfg
 	s.mu.Unlock()
-	// 打码过的 token 视为「沿用本机」：否则会把 x***yz 当成真令牌写进配置。
-	// 空值同理——导出文件本来就不带令牌，导进来不该把本机的清掉。
+	// 旧版本导出时会把令牌写成 *** 占位，遇到这种值沿用本机令牌；
+	// 空值同理，不能因为文件里没写就把本机的清掉。
 	if strings.Contains(in.ModelScopeToken, "***") || strings.TrimSpace(in.ModelScopeToken) == "" {
 		in.ModelScopeToken = cur.ModelScopeToken
 	}
