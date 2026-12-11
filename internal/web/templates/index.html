@@ -863,7 +863,17 @@ const EN = {
   "留空表示纯文本模型": "leave empty for text-only models",
   "扩展参数": "Extra arguments",
   "额外启动参数；含空格的参数请用引号包起来。": "Extra launch arguments; quote any argument that contains spaces.",
-  "记住这个模型的参数，下次自动带出": "Remember these settings for this model",
+  "覆盖这个模型的默认参数": "Overwrite this model's default parameters",
+  "不勾选则这组参数只作用于本次实例": "Leave it off and these settings apply to this instance only",
+  "跟随全局默认": "Follow the global default",
+  "只影响这一份实例": "Affects this instance only",
+  "运行中的实例": "Running instances",
+  "同一个模型可以同时加载多份，用实例 ID 区分": "One model can run several instances at once; they're told apart by instance ID",
+  "实例 ID": "Instance ID",
+  "上下文 / 并行": "Context / parallel",
+  "在请求里把 model 填成实例 ID，就能指定打到其中某一份。": "Set model to an instance ID in a request to target that one specifically.",
+  "再加载一份": "Load another",
+  "已停止 {n} 份实例": "Stopped {n} instance(s)",
   "已提交加载，但参数没保存：{e}": "Load submitted, but settings were not saved: {e}",
   "按本机环境推荐：上下文 {c}、并行 {p}、批 {b}/{ub}、{g}": "Recommended for this machine: context {c}, parallel {p}, batch {b}/{ub}, {g}",
   "全部层卸载到 GPU": "all layers on GPU",
@@ -1161,10 +1171,10 @@ const EN = {
   "再点一次确认卸载 {n} 个实例": "Click again to confirm unloading {n} instance(s)",
   "有 {n} 个卸载失败：{e}": "{n} failed to unload: {e}",
   "保存下面的设置": "Save settings below",
-  "高级：端口": "Advanced: port",
+  "高级：端口与运行时": "Advanced: port and runtime",
   "留空则用模型文件名": "Defaults to the model file name",
   "实例端口": "Instance port",
-  "端口是这一个实例的监听端口，留空就由系统挑一个空闲的。日常加载不用动。": "This is the listen port of this instance; left empty, a free one is picked. You normally don't need to touch it.",
+  "端口是这一个实例的监听端口，留空就由系统挑一个空闲的。运行时不选则跟随全局默认。": "Listen port of this instance; left empty, a free one is picked. Leave the runtime unset to follow the global default.",
   "导出配置": "Export config",
   "设置": "Settings",
   "界面语言": "Interface language",
@@ -3042,12 +3052,18 @@ function syncLoadedState(force){
 async function stopModel(path){
   const m = models.find(x => libPaths(x).includes(path));
   const ps = m ? libPaths(m) : [path];
-  const inst = instances.find(i => ps.includes(i.model_path));
-  if(!inst){ toast(t("没有找到运行中的实例"), "err"); return; }
-  try {
-    await api("/api/instances/" + encodeURIComponent(inst.model), {method:"DELETE", timeout:120000});
-    toast(inst.state === "ready" ? t("已卸载") : t("已停止"), "ok");
-  } catch(e){ toast(e.message, "err"); }
+  // 同一个模型可能同时跑着几份实例，这里一次全停。
+  const list = instances.filter(i => ps.includes(i.model_path) && i.state !== "stopped" && i.state !== "crashed");
+  if(!list.length){ toast(t("没有找到运行中的实例"), "err"); return; }
+  let okN = 0;
+  for (const it of list) {
+    try {
+      await api("/api/instances/" + encodeURIComponent(it.id || it.model), {method:"DELETE", timeout:120000});
+      okN++;
+    } catch(e){ toast(e.message, "err"); }
+  }
+  if (okN === 1) toast(list[0].state === "ready" ? t("已卸载") : t("已停止"), "ok");
+  else if (okN > 1) toast(t("已停止 {n} 份实例", {n: okN}), "ok");
   refreshInstances();
 }
 
@@ -3108,7 +3124,7 @@ function renderInstances(){ keepScroll(() => {
          <div class="pgt">${pct}%${i.phase?` · ${phaseText(i.phase)}`:""}</div>`
       : "";
     return `<div class="inst ${i.state}">
-      <h3><span class="dot ${dot} ${i.state==='starting'?'warn':''}"></span>${esc(i.model)}
+      <h3><span class="dot ${dot} ${i.state==='starting'?'warn':''}"></span>${esc(i.id || i.model)}
           <span class="pill">${label}${i.state==="starting"?` ${pct}%`:""}</span></h3>
       <div class="model">${esc(i.model_path)}</div>
       ${loading}
@@ -3116,18 +3132,19 @@ function renderInstances(){ keepScroll(() => {
         <span>${t("端口")} ${i.port||"—"}</span><span>PID ${i.pid||"—"}</span>
         <span>${t("上下文")} ${fmtNum(i.context)}（${t("每槽")} ${fmtNum(Math.floor((i.context||0)/(i.parallel||1)))}）</span><span>${t("并行")} ${i.parallel}</span>
         <span>GPU ${esc(i.gpu_layers)}</span><span>${t("运行")} ${i.state==="ready"?fmtDur(up):"—"}</span>
+        <span>${t("运行时")} ${esc(i.runtime_backend||"—")}${i.runtime_version?` ${esc(i.runtime_version)}`:""}</span>
       </div>
       ${i.last_error?`<div class="err">${esc(i.last_error)}</div>`:""}
       <div class="actions">
-        <button class="ghost" onclick="openLogs(dec('${enc(i.model)}'))">${t("日志")}</button>
-        ${i.state==="stopped"?`<button class="ghost" onclick="removeInst(dec('${enc(i.model)}'))">${t("移除")}</button>`
-          : `<button class="danger" onclick="stopInst(dec('${enc(i.model)}'))">${i.state==="ready"?t("卸载"):t("停止")}</button>`}
+        <button class="ghost" onclick="openLogs(dec('${enc(i.id || i.model)}'))">${t("日志")}</button>
+        ${i.state==="stopped"?`<button class="ghost" onclick="removeInst(dec('${enc(i.id || i.model)}'))">${t("移除")}</button>`
+          : `<button class="danger" onclick="stopInst(dec('${enc(i.id || i.model)}'))">${i.state==="ready"?t("卸载"):t("停止")}</button>`}
       </div></div>`;
   }).join("") + "</div>";
 }); }
 
 async function stopInst(name){
-  const inst = instances.find(i => i.model === name);
+  const inst = instances.find(i => (i.id || i.model) === name);
   const isReady = inst && inst.state === "ready";
   if(!confirm(t(isReady ? "卸载实例 {a}？正在进行的请求会中断。" : "停止实例 {a}？正在进行的请求会中断。", {a: name}))) return;
   try { await api("/api/instances/" + encodeURIComponent(name), {method:"DELETE"}); toast(t(isReady ? "已卸载 " : "已停止 ") + name, "ok"); }
@@ -3147,6 +3164,7 @@ document.addEventListener("keydown", e => { if(e.key === "Escape") closeModal();
 
 let loadCtx = null;
 let loadMeta = null;
+let loadRts = null;
 
 function fmtParam(v, kind){ return kind === "f2" ? Number(v).toFixed(2) : String(Math.round(Number(v))); }
 function syncVal(el){
@@ -3177,6 +3195,7 @@ async function openLoad(path){
   if(!m){ toast(t("模型不存在"), "err"); return; }
   loadCtx = m;
   loadMeta = null;
+  loadRts = null;
   modal('<div class="modal wide"><div class="modal-head"><h3>' + t("加载模型") + '</h3>' +
     '<span class="pill">' + esc(m.quant || t("未知量化")) + '</span>' +
     '<div class="right"><button class="ghost" onclick="closeModal()">' + t("关闭") + '</button></div></div>' +
@@ -3187,6 +3206,8 @@ async function openLoad(path){
     console.warn(e);
     loadMeta = { recommend:{}, saved:null, hardware:{} };
   }
+  // 运行时列表：加载时可以单独给这一份实例挑后端，默认跟随全局。
+  try { loadRts = await api("/api/runtimes"); } catch(e){ loadRts = {runtimes:[], current:{}}; }
   renderLoadForm();
 }
 
@@ -3239,11 +3260,14 @@ function renderLoadForm(){
           (presetNames.length ? '<button class="ghost" onclick="delPreset()">' + t("删除所选") + '</button>' : '') +
           '</span></div></div>' +
 
-      '<details class="pgroup adv"><summary>' + t("高级：端口") + '</summary>' +
+      '<details class="pgroup adv"><summary>' + t("高级：端口与运行时") + '</summary>' +
         '<div class="grid2">' +
         '<div class="field"><label>' + t("实例端口") + '</label><input id="f_port" type="number" placeholder="' + t("留空自动分配") + '"></div>' +
+        '<div class="param-pick"><label for="f_runtime"><span class="plabel">' + t("运行时") + '</span>' +
+          '<span class="phint">' + t("只影响这一份实例") + '</span></label>' +
+          '<select id="f_runtime">' + runtimeOptions() + '</select></div>' +
         '</div>' +
-        '<div class="hint">' + t("端口是这一个实例的监听端口，留空就由系统挑一个空闲的。日常加载不用动。") + '</div>' +
+        '<div class="hint">' + t("端口是这一个实例的监听端口，留空就由系统挑一个空闲的。运行时不选则跟随全局默认。") + '</div>' +
       '</details>' +
 
       '<div class="pgroup"><h4>' + t("显存与批处理") + '<span class="muted">' + t("按部署环境自动给初始值") + '</span></h4>' +
@@ -3288,7 +3312,8 @@ function renderLoadForm(){
       '</div>' +
 
       '<label class="persist-row">' +
-        '<input type="checkbox" id="f_persist" checked> ' + t("记住这个模型的参数，下次自动带出") + '</label>' +
+        '<input type="checkbox" id="f_persist"> ' + t("覆盖这个模型的默认参数") +
+        '<span class="muted">　' + t("不勾选则这组参数只作用于本次实例") + '</span></label>' +
       '<div class="hint" id="estimate"></div>' +
     '</div>' +
     '<div class="modal-foot"><button class="ghost" onclick="closeModal()">' + t("取消") + '</button>' +
@@ -3300,6 +3325,16 @@ function renderLoadForm(){
 function toggleNgl(){
   const sel = $("#f_gpu"), wrap = $("#nglWrap");
   if(sel && wrap) wrap.style.display = sel.value === "custom" ? "" : "none";
+}
+
+// 加载弹层里的运行时下拉。空值＝跟随全局默认，其余列出所有可用运行时。
+function runtimeOptions(){
+  const rts = (loadRts && loadRts.runtimes) || [];
+  const cur = (loadRts && loadRts.current) || {};
+  const tail = cur.name ? "（" + cur.name + " · " + (cur.backend || "") + "）" : "";
+  return '<option value="">' + esc(t("跟随全局默认") + tail) + '</option>' +
+    rts.filter(r => r.ok).map(r => '<option value="' + esc(r.path) + '">' +
+      esc(r.name + " · " + (r.backend || "") + (r.version ? " " + r.version : "")) + '</option>').join("");
 }
 
 // 把一整套参数填进表单。预设、推荐值、恢复默认都走这里，避免三份重复代码。
@@ -3443,7 +3478,9 @@ async function doLoad(){
     const body = Object.assign({
       model_path: loadCtx.path,
       port: parseInt($("#f_port").value || "0", 10) || 0,
-      persist: persist && !pname
+      // 勾了「覆盖这个模型的默认参数」才落盘；默认不勾，这组参数只作用于本次实例。
+      persist: persist && !pname,
+      runtime_path: ($("#f_runtime") && $("#f_runtime").value) || ""
     }, p);
     const r = await api("/api/instances", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), timeout:300000});
     closeModal();
@@ -3519,7 +3556,9 @@ async function renderModelPage(path){
 
   const name = one.name || String(path).split(/[\\/]/).pop();
   // 状态以实例列表为准：它是 700ms/2s 轮询来的，比本页进来时取的那份新。
-  const inst = (instances || []).find(i => i.model_path === path);
+  // 同一个文件可能同时有几份实例，页面状态按"最好的一份"算：就绪优先。
+  const insts = (instances || []).filter(i => i.model_path === path && i.state !== "stopped");
+  const inst = insts.find(i => i.state === "ready") || insts[0] || null;
   const liveState = inst ? inst.state : (one.loaded || "");
   const livePct = Math.min(99, Math.max(1, (inst ? inst.progress : one.progress) || 1));
   const livePhase = inst ? inst.phase : one.phase;
@@ -3556,10 +3595,11 @@ async function renderModelPage(path){
       <div class="mdl-acts">
         ${liveState && liveState !== "crashed"
           ? `<button class="ghost"${backendUp?"":" disabled"} onclick="stopModel(dec('${enc(path)}')).then(()=>setTimeout(()=>renderModelPage(dec('${enc(path)}')),600))">${liveState==="ready"?t("卸载"):t("停止")}</button>
-             ${inst?`<button class="ghost" onclick="openLogs(dec('${enc(inst.model)}'))">${t("日志")}</button>`:""}`
+             <button class="primary"${backendUp?"":" disabled"} onclick="openLoad(dec('${enc(path)}'))">${t("再加载一份")}</button>
+             ${inst?`<button class="ghost" onclick="openLogs(dec('${enc(inst.id || inst.model)}'))">${t("日志")}</button>`:""}`
           : `<button class="primary"${backendUp?"":" disabled"} onclick="openLoad(dec('${enc(path)}'))">${liveState==="crashed"?t("重新加载"):t("加载")}</button>
              <button class="ghost"${backendUp?"":" disabled"} onclick="quickLoad(dec('${enc(path)}'))">${t("快速加载")}</button>
-             ${inst?`<button class="ghost" onclick="openLogs(dec('${enc(inst.model)}'))">${t("日志")}</button>`:""}`}
+             ${inst?`<button class="ghost" onclick="openLogs(dec('${enc(inst.id || inst.model)}'))">${t("日志")}</button>`:""}`}
       </div>
     </div>`;
 
@@ -3577,6 +3617,25 @@ async function renderModelPage(path){
         ${spec(t("最近使用"), fmtAgo(one.recent))}
       </div>
     </div>`;
+
+  const stateText = s => t({starting:"加载中",ready:"运行中",stopping:"卸载中",stopped:"已卸载",crashed:"异常退出"}[s] || s);
+  const instTable = insts.length ? `
+    <div class="mdl-block"><h4>${t("运行中的实例")}<span class="muted">　${t("同一个模型可以同时加载多份，用实例 ID 区分")}</span></h4>
+      <table class="preset-tbl"><thead><tr>
+        <th>${t("实例")}</th><th>${t("状态")}</th><th class="mono">${t("端口")}</th>
+        <th class="mono">${t("上下文 / 并行")}</th><th>${t("运行时")}</th><th style="width:160px">${t("操作")}</th></tr></thead><tbody>
+        ${insts.map(it => `<tr>
+          <td class="mono">${esc(it.id || it.model)}</td>
+          <td>${stateText(it.state)}${it.state==="starting"?` ${Math.min(99,Math.max(1,it.progress||1))}%`:""}</td>
+          <td class="mono">${it.port||"—"}</td>
+          <td class="mono">${fmtNum(it.context)} / ${it.parallel||1}</td>
+          <td class="mono">${esc(it.runtime_backend||"—")}${it.runtime_version?" "+esc(it.runtime_version):""}</td>
+          <td><button class="ghost sm" onclick="openLogs(dec('${enc(it.id || it.model)}'))">${t("日志")}</button>
+              <button class="ghost sm" onclick="stopInst(dec('${enc(it.id || it.model)}')).then(()=>setTimeout(()=>renderModelPage(dec('${enc(path)}')),600))">${t("卸载")}</button></td>
+        </tr>`).join("")}
+      </tbody></table>
+      <div class="hint">${t("在请求里把 model 填成实例 ID，就能指定打到其中某一份。")}</div>
+    </div>` : "";
 
   const rows = [];
   if(saved) rows.push({name:"", p:saved, def:true});
@@ -3600,7 +3659,7 @@ async function renderModelPage(path){
       <div class="hint">${t("推荐值：上下文 {c}、并行 {p}、批 {b}/{ub}", {c: fmtNum(rec.context||0), p: rec.parallel||1, b: rec.batch||0, ub: rec.ubatch||0})}</div>
     </div>`;
 
-  body.innerHTML = `<div class="mdl">${head}${specs}${presetHTML}</div>`;
+  body.innerHTML = `<div class="mdl">${head}${instTable}${specs}${presetHTML}</div>`;
 }
 
 async function loadWithPreset(path, name){

@@ -5,6 +5,8 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,12 +42,22 @@ type LoadRequest struct {
 	// 本机推荐），preset=名字 表示用那套命名预设。两者都空时才用下面平铺的字段。
 	Use    string `json:"use"`
 	Preset string `json:"preset"`
-	Params        // 加载参数（上下文、批大小、采样、视觉投影等）
+	// RuntimePath 指定这次用它来跑，空表示用默认运行时。
+	// 只认调用方已经校验过的那份，engine 不再自己去扫目录。
+	RuntimePath string `json:"runtime_path"`
+	// Runtime 是 RuntimePath 解析后的结果，由服务层校验授权、探测可用后填进来；
+	// 不走 JSON，避免客户端塞一个任意路径就能执行。
+	Runtime Runtime `json:"-"`
+	Params          // 加载参数（上下文、批大小、采样、视觉投影等）
 }
 
 // Instance 是一个已加载的模型进程。
 type Instance struct {
-	// ModelName 既是这个实例的标识，也是 /v1 接口里的 model 名。
+	// ID 是实例标识：第一个实例就是模型名，同模型的第二份起用 模型名:2、模型名:3。
+	// 用冒号而不是 #，因为实例 ID 也会出现在 /v1/models/{id} 的路径段里。
+	// /v1 的 model 字段既可以给 ID，也可以给模型名（同名多份时取最近就绪的那个）。
+	ID string `json:"id"`
+	// ModelName 是模型名，同名的多份实例共用它；它是 /v1 里的基础名字。
 	// 它只取自模型文件名，不额外起名——模型怎么定义就怎么用。
 	ModelName   string `json:"model"`
 	ModelPath   string `json:"model_path"`
@@ -62,6 +74,11 @@ type Instance struct {
 	LastError   string `json:"last_error,omitempty"`
 	ExitCode    int    `json:"exit_code"`
 	RuntimePath string `json:"runtime_path"`
+	// RuntimeBackend / RuntimeVersion 是启动它的那份运行时的后端与版本，
+	// 由 Runtime 抄一份过来：运行时列表之后可能被重新探测或替换，
+	// 但这条实例记录必须一直说清楚"我是谁跑起来的"。
+	RuntimeBackend string `json:"runtime_backend"`
+	RuntimeVersion string `json:"runtime_version"`
 	// Inflight 是当前打在这个实例上的请求数。只用来判断"能不能安全卸掉"，
 	// 不参与任何容量或性能判断。
 	Inflight int `json:"inflight"`
@@ -86,9 +103,13 @@ type pendingLoad struct {
 
 // Manager 负责运行时进程的生命周期：起、就绪判定、崩溃识别、停止。
 type Manager struct {
-	mu         sync.Mutex
-	runtime    Runtime
-	instances  map[string]*Instance // key: 模型名
+	mu sync.Mutex
+	// runtime 是默认运行时：加载请求没有单独指定时用它。
+	runtime Runtime
+	// instances 以实例 ID 为键。同一个模型可以有多份，各自用不同的运行时或参数。
+	instances map[string]*Instance
+	// loading 以「模型路径 + 参数 + 运行时」的指纹为键：完全相同的提交复用同一次加载，
+	// 参数不同的同名请求则各起一份。
 	loading    map[string]*pendingLoad
 	max        int
 	loadTimout time.Duration
@@ -179,29 +200,66 @@ func (m *Manager) Snapshot() []Instance {
 	return out
 }
 
-// Get 返回模型对应的实例指针，不存在时返回 nil。
-func (m *Manager) Get(model string) *Instance {
+// Get 返回实例指针，不存在时返回 nil。key 可以是实例 ID，也可以是模型名。
+func (m *Manager) Get(key string) *Instance {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.instances[model]
+	return m.resolveLocked(key)
 }
 
 // SnapshotOne 返回单个实例的值拷贝（不存在时 ok=false）。
-func (m *Manager) SnapshotOne(model string) (Instance, bool) {
+func (m *Manager) SnapshotOne(key string) (Instance, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	inst, ok := m.instances[model]
-	if !ok {
+	inst := m.resolveLocked(key)
+	if inst == nil {
 		return Instance{}, false
 	}
 	return *inst, true
 }
 
+// SnapshotsByModel 返回某个模型名下的全部实例，按启动时间排序。
+func (m *Manager) SnapshotsByModel(model string) []Instance {
+	m.mu.Lock()
+	out := make([]Instance, 0, 2)
+	for _, inst := range m.instances {
+		if strings.EqualFold(inst.ModelName, model) {
+			out = append(out, *inst)
+		}
+	}
+	m.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt < out[j].StartedAt })
+	return out
+}
+
+// resolveLocked 按实例 ID 或模型名找一条记录；同名多用时取最近启动的那份。
+// 调用方必须持有 m.mu。
+func (m *Manager) resolveLocked(key string) *Instance {
+	if key == "" {
+		return nil
+	}
+	if inst, ok := m.instances[key]; ok {
+		return inst
+	}
+	var best *Instance
+	for id, inst := range m.instances {
+		if strings.EqualFold(id, key) {
+			return inst
+		}
+		if strings.EqualFold(inst.ModelName, key) {
+			if best == nil || inst.StartedAt > best.StartedAt {
+				best = inst
+			}
+		}
+	}
+	return best
+}
+
 // currentLocked 判断 inst 是否还是管理器里正在用的那条记录。
-// 卸载后同名重建会让 map 指向新记录，此时旧记录"不算数"了。
+// 卸载后同一 ID 重建会让 map 指向新记录，此时旧记录"不算数"了。
 // 调用方必须持有 m.mu。
 func (m *Manager) currentLocked(inst *Instance) bool {
-	cur, ok := m.instances[inst.ModelName]
+	cur, ok := m.instances[inst.ID]
 	return ok && cur == inst && !inst.removed
 }
 
@@ -210,17 +268,28 @@ func (m *Manager) currentLocked(inst *Instance) bool {
 // "卸载 → 改个上下文重开"是很常见的操作，卸载要杀进程、收尸，中间有几百毫秒
 // 到几秒的空窗。这段空窗里直接把新请求回成"已被占用"，用户会以为程序
 // 没听见他点的卸载。这里只对 stopping 等，真正在跑的实例照旧立刻报占用。
+// 同名可能有几份，任何一份在收尾都要等它退干净。
 func (m *Manager) waitModelFree(name string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		m.mu.Lock()
-		cur, ok := m.instances[name]
-		if !ok || cur.removed || cur.State == StateStopped || cur.State == StateCrashed {
+		var busy *Instance
+		for _, cur := range m.instances {
+			if cur.removed || !strings.EqualFold(cur.ModelName, name) {
+				continue
+			}
+			if cur.State == StateStopped || cur.State == StateCrashed {
+				continue
+			}
+			busy = cur
+			break
+		}
+		if busy == nil {
 			m.mu.Unlock()
 			return nil
 		}
-		stopping := cur.State == StateStopping
-		port := cur.Port
+		stopping := busy.State == StateStopping
+		port := busy.Port
 		m.mu.Unlock()
 		if !stopping {
 			return nil // 是真的占着，交给后面的检查按原话报错
@@ -230,6 +299,27 @@ func (m *Manager) waitModelFree(name string, timeout time.Duration) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// nextIDLocked 给新实例分配一个没被占用的 ID：第一个用模型名本身，之后是 名字#2、名字#3。
+func (m *Manager) nextIDLocked(name string) string {
+	if _, ok := m.instances[name]; !ok {
+		return name
+	}
+	for i := 2; ; i++ {
+		id := fmt.Sprintf("%s:%d", name, i)
+		if _, ok := m.instances[id]; !ok {
+			return id
+		}
+	}
+}
+
+// loadFingerprint 把「模型 + 参数 + 运行时」压成一个键：完全一样的提交共用一次加载，
+// 改了参数或换了运行时就是另一次加载，可以并存。
+func loadFingerprint(path string, p Params, runtimePath string) string {
+	raw, _ := json.Marshal(p)
+	sum := sha1.Sum(append([]byte(path+"|"+runtimePath+"|"), raw...))
+	return hex.EncodeToString(sum[:])
 }
 
 // Load 启动一个模型实例。同一个模型文件同时只会被加载一次，
@@ -284,28 +374,37 @@ func (m *Manager) Load(req LoadRequest) (*Instance, error) {
 		return nil, err
 	}
 
+	// 运行时先定下来再算指纹：请求点名了就用它，否则用默认。
+	// 同一份模型换不同后端加载算两次不同的加载，可以各起一份。
+	rt := req.Runtime
+
 	m.mu.Lock()
-	if p, ok := m.loading[abs]; ok {
-		// 同模型正在加载：等它，避免重复起进程抢显存。
+	if !rt.OK {
+		rt = m.runtime
+	}
+	fp := loadFingerprint(abs, req.Params, rt.Path)
+	if node, ok := m.loading[fp]; ok {
+		// 完全相同的加载正在进行：等它，避免重复起进程抢显存。
 		m.mu.Unlock()
-		<-p.done
-		if p.err != nil {
-			return nil, p.err
+		<-node.done
+		if node.err != nil {
+			return nil, node.err
 		}
-		if p.inst == nil {
+		if node.inst == nil {
 			return nil, errors.New("加载失败")
 		}
-		return p.inst, nil
+		return node.inst, nil
 	}
-	if cur, ok := m.instances[name]; ok && cur.State != StateStopped && cur.State != StateCrashed {
-		m.mu.Unlock()
-		// 名字撞车有两种：同一个文件重复点击（真的一样，直接用它就行），
-		// 和两个目录里的同名文件（长得一样但可能是两份东西）。后者不能糊过去，
-		// 用户会以为自己加载的是刚点的那个文件。
-		if cur.ModelPath != "" && !strings.EqualFold(cur.ModelPath, abs) {
-			return nil, fmt.Errorf("模型名 %q 已被另一个同名文件占用：%s（正在运行，端口 %d）。两个目录里的同名文件会被当成同一个模型，先卸载它，或把其中一份移出模型目录", name, cur.ModelPath, cur.Port)
+	// 同名不同文件不能并存：客户端拿到两个同名条目会随机挑一个，
+	// 挑中的可能不是用户以为的那份。同名同文件则允许再起一份（不同参数或不同后端）。
+	for _, cur := range m.instances {
+		if cur.State == StateStopped || cur.State == StateCrashed || !strings.EqualFold(cur.ModelName, name) {
+			continue
 		}
-		return nil, fmt.Errorf("模型 %q 已经加载（端口 %d），直接用它即可", name, cur.Port)
+		if !strings.EqualFold(cur.ModelPath, abs) {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("模型名 %q 已被另一个同名文件占用：%s（实例 %s，端口 %d）。两个目录里的同名文件会被当成同一个模型，先把其中一份移出模型目录", name, cur.ModelPath, cur.ID, cur.Port)
+		}
 	}
 	alive := 0
 	for _, inst := range m.instances {
@@ -317,7 +416,6 @@ func (m *Manager) Load(req LoadRequest) (*Instance, error) {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("已达同时驻留上限 %d，请先卸载一个模型（把上限设成 0 表示不限）", m.max)
 	}
-	rt := m.runtime
 	loadTimeout := m.loadTimout
 	if !rt.OK {
 		m.mu.Unlock()
@@ -325,18 +423,21 @@ func (m *Manager) Load(req LoadRequest) (*Instance, error) {
 	}
 
 	inst := &Instance{
-		ModelName:   name,
-		ModelPath:   abs,
-		Context:     req.Context,
-		GPULayers:   string(req.GPULayers),
-		Parallel:    req.Parallel,
-		State:       StateStarting,
-		Progress:    6,
-		Phase:       "spawn",
-		StartedAt:   time.Now().Unix(),
-		RuntimePath: rt.Path,
-		logs:        newLogRing(800),
-		exited:      make(chan struct{}),
+		ID:             m.nextIDLocked(name),
+		ModelName:      name,
+		ModelPath:      abs,
+		Context:        req.Context,
+		GPULayers:      string(req.GPULayers),
+		Parallel:       req.Parallel,
+		State:          StateStarting,
+		Progress:       6,
+		Phase:          "spawn",
+		StartedAt:      time.Now().Unix(),
+		RuntimePath:    rt.Path,
+		RuntimeBackend: rt.Backend,
+		RuntimeVersion: rt.Version,
+		logs:           newLogRing(800),
+		exited:         make(chan struct{}),
 	}
 	// 粗估加载耗时：固定开销 2s + 每 GB 权重 2s。只用来画进度曲线，
 	// 不参与任何判断。1B(0.64G)≈3.3s、7B(4G)≈10s、32B(18G)≈38s。
@@ -344,9 +445,9 @@ func (m *Manager) Load(req LoadRequest) (*Instance, error) {
 		gb := float64(fi.Size()) / float64(1<<30)
 		inst.estLoad = 2*time.Second + time.Duration(gb*2*float64(time.Second))
 	}
-	m.instances[name] = inst
+	m.instances[inst.ID] = inst
 	p := &pendingLoad{done: make(chan struct{})}
-	m.loading[abs] = p
+	m.loading[fp] = p
 	m.mu.Unlock()
 
 	// 同步完成起进程，失败立刻返回，前端不用等轮询。
@@ -354,7 +455,7 @@ func (m *Manager) Load(req LoadRequest) (*Instance, error) {
 		m.mu.Lock()
 		inst.State = StateCrashed
 		inst.LastError = err.Error()
-		delete(m.loading, abs)
+		delete(m.loading, fp)
 		m.mu.Unlock()
 		// 进程根本没起来，不会有人再 close(exited)；这里补上，
 		// 否则之后 Stop/Remove 会白等满 10 秒超时。
@@ -364,7 +465,7 @@ func (m *Manager) Load(req LoadRequest) (*Instance, error) {
 		return nil, err
 	}
 
-	go m.awaitReady(inst, abs, p, loadTimeout)
+	go m.awaitReady(inst, fp, p, loadTimeout)
 	fmt.Fprintf(inst.logs, "[use] 容量: %s\n", fit.Note)
 	return inst, nil
 }
@@ -426,13 +527,14 @@ func exitReason(code int) string {
 }
 
 // awaitReady 轮询 /v1/models，服务能应答即认为就绪；超时则杀掉进程。
-func (m *Manager) awaitReady(inst *Instance, modelPath string, p *pendingLoad, loadTimeout time.Duration) {
+// fp 是这次加载的指纹，用来只清理属于自己的那条 loading 记录。
+func (m *Manager) awaitReady(inst *Instance, fp string, p *pendingLoad, loadTimeout time.Duration) {
 	defer func() {
 		m.mu.Lock()
-		// 只清理自己那条：卸载后立刻用同一个文件重新加载时，map 里已经换成
+		// 只清理自己那条：卸载后立刻用同一份参数重新加载时，map 里已经换成
 		// 新任务的 pendingLoad，这里无脑 delete 会把别人的等待者晾在那儿。
-		if cur, ok := m.loading[modelPath]; ok && cur == p {
-			delete(m.loading, modelPath)
+		if cur, ok := m.loading[fp]; ok && cur == p {
+			delete(m.loading, fp)
 		}
 		m.mu.Unlock()
 		close(p.done)
@@ -609,13 +711,14 @@ func (m *Manager) probeReady(port int) bool {
 	return len(body.Data) > 0
 }
 
-// Stop 结束一个实例。进程被杀掉后等待退出信号，最多 3 秒。
-func (m *Manager) Stop(model string) error {
+// Stop 结束一个实例。key 可以是实例 ID，也可以是模型名（同名多份时取最近启动的）。
+// 进程被杀掉后等待退出信号，最多 3 秒。
+func (m *Manager) Stop(key string) error {
 	m.mu.Lock()
-	inst, ok := m.instances[model]
-	if !ok {
+	inst := m.resolveLocked(key)
+	if inst == nil {
 		m.mu.Unlock()
-		return fmt.Errorf("实例 %q 不存在", model)
+		return fmt.Errorf("实例 %q 不存在", key)
 	}
 	if inst.State == StateStopped {
 		m.mu.Unlock()
@@ -651,27 +754,27 @@ func (m *Manager) Stop(model string) error {
 	return nil
 }
 
-// Remove 停止并移除实例记录，模型名可以立刻复用。
-func (m *Manager) Remove(model string) error {
+// Remove 停止并移除实例记录，ID 可以立刻复用。
+func (m *Manager) Remove(key string) error {
 	m.mu.Lock()
-	inst, ok := m.instances[model]
-	if ok {
+	inst := m.resolveLocked(key)
+	if inst != nil {
 		// 先打标记再动手：加载协程看到它就不再改状态、也不再按 PID 杀进程，
 		// 否则"卸载后立刻重载"时，旧协程可能把新实例的状态写成 crashed，
 		// 或者拿着一个已经被新实例复用的 PID 去杀进程。
 		inst.removed = true
 	}
 	m.mu.Unlock()
-	if !ok {
-		return fmt.Errorf("实例 %q 不存在", model)
+	if inst == nil {
+		return fmt.Errorf("实例 %q 不存在", key)
 	}
-	if err := m.Stop(model); err != nil {
+	if err := m.Stop(inst.ID); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	// 只删自己这条：Stop 期间模型名可能已经被新记录占用。
-	if cur, ok := m.instances[model]; ok && cur == inst {
-		delete(m.instances, model)
+	// 只删自己这条：同一 ID 可能已经被新记录占用。
+	if cur, ok := m.instances[inst.ID]; ok && cur == inst {
+		delete(m.instances, inst.ID)
 	}
 	m.mu.Unlock()
 	return nil
@@ -700,12 +803,12 @@ func (m *Manager) Shutdown() {
 }
 
 // Logs 返回最近 n 行日志。
-func (m *Manager) Logs(model string, n int) ([]string, error) {
+func (m *Manager) Logs(key string, n int) ([]string, error) {
 	m.mu.Lock()
-	inst, ok := m.instances[model]
+	inst := m.resolveLocked(key)
 	m.mu.Unlock()
-	if !ok {
-		return nil, fmt.Errorf("实例 %q 不存在", model)
+	if inst == nil {
+		return nil, fmt.Errorf("实例 %q 不存在", key)
 	}
 	return inst.logs.Tail(n), nil
 }
@@ -804,12 +907,16 @@ func modelIDFromPath(path string) string {
 // BeginRequest 给实例记一个在途请求，返回实际要转发的端口和"减回去"的函数。
 //
 // 端口由这里给出而不是用调用方手里的快照：从"挑实例"到"记在途"之间，
-// 这条记录可能已经被卸载、模型名又被新记录占用，快照里的端口就指向一个死进程了。
-func (m *Manager) BeginRequest(model string) (int, func(), bool) {
+// 这条记录可能已经被卸载、ID 又被新记录占用，快照里的端口就指向一个死进程了。
+// key 应该是实例 ID：同名多份时按模型名会落到"最近启动"的那份，不一定是要转发的那个。
+func (m *Manager) BeginRequest(key string) (int, func(), bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	inst, ok := m.instances[model]
-	if !ok || inst.Draining || inst.removed || inst.State != StateReady {
+	inst := m.instances[key]
+	if inst == nil {
+		return 0, nil, false
+	}
+	if inst.Draining || inst.removed || inst.State != StateReady {
 		// 正在腾位/正在卸载/已经不在的实例都不接新活。
 		return 0, nil, false
 	}
@@ -827,12 +934,12 @@ func (m *Manager) BeginRequest(model string) (int, func(), bool) {
 // Drain 让一个实例"停止接新活，把手上已有的请求跑完"。
 // 等它真的空了才好卸载；期间新请求会被拒（BeginRequest 返回 false）。
 // ctx 结束（客户端走了、程序要退）就撤销标记，宁可先不腾位也不强杀。
-func (m *Manager) Drain(ctx context.Context, model string) error {
+func (m *Manager) Drain(ctx context.Context, key string) error {
 	m.mu.Lock()
-	inst, ok := m.instances[model]
-	if !ok {
+	inst := m.resolveLocked(key)
+	if inst == nil {
 		m.mu.Unlock()
-		return fmt.Errorf("实例 %q 不存在", model)
+		return fmt.Errorf("实例 %q 不存在", key)
 	}
 	inst.Draining = true
 	m.mu.Unlock()

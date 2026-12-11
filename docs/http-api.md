@@ -268,6 +268,7 @@ curl http://localhost:8099/api/status
 
 ```json
 {
+  "id": "example-Q4_K_M",
   "model": "example-Q4_K_M",
   "model_path": "<模型路径>",
   "port": 8101,
@@ -283,13 +284,17 @@ curl http://localhost:8099/api/status
   "last_error": "",
   "exit_code": 0,
   "runtime_path": "<运行时路径>",
+  "runtime_backend": "cuda13",
+  "runtime_version": "2.86.0",
   "inflight": 0,
   "draining": false
 }
 ```
 
-`state` 取值：`starting` / `ready` / `stopped` / `crashed`。
+`state` 取值：`starting` / `ready` / `stopping` / `stopped` / `crashed`。
 `phase` 取值：`spawn` / `metadata` / `tensors` / `context` / `serving` / `ready`，`progress` 为 0–100。
+
+**实例 ID**：`id` 才是实例的唯一标识，`model` 是模型名（同一文件的各份实例共用）。第一个实例的 `id` 等于模型名，第二份起依次是 `模型名:2`、`模型名:3`。删除、看日志、精确路由都用 `id`；按 `model` 操作时落到该模型最近启动或最近就绪的那一份。
 
 ### `POST /api/instances`
 
@@ -302,6 +307,7 @@ curl http://localhost:8099/api/status
   "persist": false,
   "use": "",
   "preset": "",
+  "runtime_path": "",
   "context": 8192,
   "gpu_layers": "auto",
   "parallel": 1,
@@ -329,7 +335,8 @@ curl http://localhost:8099/api/status
 | `port` | 端口，占用时自动另选 |
 | `use` | 只有一个取值 `quick`：用「命名预设 → 已保存默认套 → 本机推荐」的顺序取参数，忽略平铺参数 |
 | `preset` | 指定命名预设，名字不存在直接 400 |
-| `persist` | `true` 时把这次参数存为该模型的默认套；`use=quick` 不落盘 |
+| `persist` | `true` 时把这次参数存为该模型的默认套（界面上就是「覆盖这个模型的默认参数」）；`false`（默认）时这组参数只作用于本次实例 |
+| `runtime_path` | 这一份实例用的 `llama-server`，留空跟随全局默认运行时；必须是已探测或已授权目录内的可执行文件，否则 400 |
 | `gpu_layers` | `auto` / `max` / 数字 |
 | `flash_attn` | `auto` / `on` / `off` |
 | `cache_type_k` / `cache_type_v` | 白名单：`f16` `f32` `q8_0` `q5_1` `q5_0` `q4_1` `q4_0` `iq4_nl` `bf16` |
@@ -338,17 +345,24 @@ curl http://localhost:8099/api/status
 
 `use` 与 `preset` 只能二选一，同时给会返回 400。
 
+**多实例规则**
+
+- 同一个模型文件可以同时加载多份，条件是参数或运行时至少有一项不同——这正是"同一模型跑不同上下文 / 不同后端"的用法。
+- 模型、参数、运行时三者完全一致的重复提交不会起第二个进程，而是等同一个加载结果后返回同一份实例。
+- 同名但文件不同的两份模型不允许并存：客户端拿到两个同名条目会随机挑一个，因此直接 400 并指明冲突的那份。
+- 想让同一个模型扛更高并发，优先调 `parallel`（`-np`）共享权重与 KV，比多进程省显存。
+
 返回的是实例快照本身（字段与 `GET /api/instances` 的一项相同，顶格不包裹），另附：
 
 ```json
-{ "model": "example-Q4_K_M", "state": "starting", "params_source": "saved", "params_saved": true }
+{ "id": "example-Q4_K_M:2", "model": "example-Q4_K_M", "state": "starting", "params_source": "saved", "params_saved": true }
 ```
 
 - `params_source`：`body`（用请求里的平铺参数）、`saved`、`recommend`、`preset`；用平铺参数时该字段为空字符串。
 - `params_saved`：仅在 `persist=true` 时出现，表示参数是否已落盘。
 - `params_error`：保存失败时出现。保存失败不影响本次加载，属于"能跑但没记住"。
 
-常见 4xx：并发已达 `max_instances`、模型路径为空或非法、模型已在运行、运行时未选定、参数校验不通过。
+常见 4xx：并发已达 `max_instances`、模型路径为空或非法、同名不同文件冲突、运行时未选定或该运行时不可用、参数校验不通过。
 
 ### `POST /api/instances/batch`
 
@@ -360,7 +374,7 @@ curl http://localhost:8099/api/status
 - `paths`：一次最多 32 个。
 - `use`：`load` 时可选 `quick`。
 
-加载是**顺序**执行的：并发起多个进程会同时抢显存，反而更容易失败。
+加载是**顺序**执行的：并发起多个进程会同时抢显存，反而更容易失败。`stop` 按路径处理：同一个文件上的多份实例会一起停掉。
 
 返回逐项结果：
 
@@ -372,11 +386,11 @@ curl http://localhost:8099/api/status
 
 ### `DELETE /api/instances/{id}`
 
-`{id}` 是模型名（实例 `model` 字段）。停止并回收实例，返回 `{"ok":true}`。进程会被清理，不留孤儿。
+`{id}` 可以是实例 ID，也可以是模型名。给实例 ID 时只停那一份；给模型名时停掉该模型最近启动的那一份。停止并回收实例，返回 `{"ok":true}`。进程会被清理，不留孤儿。
 
 ### `GET /api/instances/{id}/logs?lines=`
 
-`lines` 默认 200，上限 2000。返回 `{"model":"<实例名>","lines":["..."]}`；实例不存在返回 404。
+`lines` 默认 200，上限 2000。返回 `{"model":"<实例 ID>","lines":["..."]}`；实例不存在返回 404。
 
 ## 10. 模型仓库
 
@@ -600,21 +614,27 @@ curl http://localhost:8099/api/status
       "created": 1765400000,
       "loaded": true,
       "state": "ready",
-      "context": 8192
+      "context": 8192,
+      "instances": [
+        { "id": "example-Q4_K_M", "state": "ready", "runtime": "cuda13", "version": "2.86.0", "port": 8101 },
+        { "id": "example-Q4_K_M:2", "state": "ready", "runtime": "vulkan", "version": "2.86.0", "port": 8102 }
+      ]
     }
   ]
 }
 ```
 
-同名模型只出一条。`loaded` 仅在 `state` 为 `ready` 时为真；未加载的模型也会出现在列表里，但 `loaded` 为假。
+同名模型只出一条，`instances` 列出它当前加载的每一份（可能在跑不同上下文或不同运行时）。`loaded` 仅在 `state` 为 `ready` 时为真；未加载的模型也会出现在列表里，但 `loaded` 为假。
 
 ### `GET /v1/models/{id}`
 
-返回单个模型，字段同上。`{id}` 不存在时 404。
+`{id}` 既可以是模型名，也可以是实例 ID。模型名返回同上结构；实例 ID 返回这一份实例的详情（含 `model_name`、`runtime`、`version`、`port`）。都找不到时 404。
 
 ### `POST /v1/chat/completions`、`POST /v1/completions`、`POST /v1/embeddings`
 
 请求体原样转给对应实例，`model` 字段用于挑选实例后仍会一并转发。支持 `stream: true`。
+
+`model` 的解析顺序是：实例 ID 精确匹配 → 模型名 / 完整路径 / 带扩展名的文件名；同一个模型有多份实例而只给了模型名时，落到最近就绪的那一份。响应头会带 `X-Use-Model`（模型名）和 `X-Use-Instance`（实例 ID），便于确认这一次打到了哪一份。
 
 错误体沿用 OpenAI 形状，`code` 字段与 HTTP 状态码相同：
 

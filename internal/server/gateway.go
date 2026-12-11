@@ -97,6 +97,23 @@ func (s *Server) handleV1Models(w http.ResponseWriter, r *http.Request) {
 		}
 		seenID[id] = true
 		st := firstNonZero(e, loaded)
+		// 同一个文件可能加载了多份实例。id 仍按模型名给（客户端拿它当唯一键），
+		// 具体有几份、分别跑在哪个运行时上，放到 instances 里；
+		// 要让请求打到指定的那一份，把 model 填成实例 ID 即可。
+		insts := s.instancesOf(append([]string{e.Path}, e.Paths...)...)
+		brief := make([]map[string]any, 0, len(insts))
+		for _, it := range insts {
+			if it.State != engine.StateReady && it.State != engine.StateStarting {
+				continue
+			}
+			brief = append(brief, map[string]any{
+				"id":      it.ID,
+				"state":   it.State,
+				"runtime": it.RuntimeBackend,
+				"version": it.RuntimeVersion,
+				"port":    it.Port,
+			})
+		}
 		data = append(data, map[string]any{
 			"id":       id,
 			"object":   "model",
@@ -104,9 +121,10 @@ func (s *Server) handleV1Models(w http.ResponseWriter, r *http.Request) {
 			"created":  e.ModTime,
 			// loaded 只在真正能接收请求时为 true：正在加载（starting）的模型
 			// 请求会被回 404，这里就不能说它可用，否则客户端看不出区别。
-			"loaded":  st == engine.StateReady,
-			"state":   st,
-			"context": e.Ctx,
+			"loaded":    st == engine.StateReady,
+			"state":     st,
+			"context":   e.Ctx,
+			"instances": brief,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
@@ -114,6 +132,7 @@ func (s *Server) handleV1Models(w http.ResponseWriter, r *http.Request) {
 
 // handleV1Model 是 GET /v1/models/{id}。OpenAI 客户端在真正发请求前常来问一句
 // "这个模型在不在"，少了这条它们会直接判定服务不可用。
+// id 既可以是模型名，也可以是实例 ID（多份实例时用来点名其中一份）。
 func (s *Server) handleV1Model(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	_, entries, err := s.scanModels()
@@ -126,18 +145,54 @@ func (s *Server) handleV1Model(w http.ResponseWriter, r *http.Request) {
 		if e.Err != "" {
 			continue
 		}
-		if engine.ModelIDForPath(e.Path) != id {
+		name := engine.ModelIDForPath(e.Path)
+		if name != id {
 			continue
 		}
 		st := firstNonZero(e, loaded)
+		insts := s.instancesOf(append([]string{e.Path}, e.Paths...)...)
+		brief := make([]map[string]any, 0, len(insts))
+		for _, it := range insts {
+			if it.State != engine.StateReady && it.State != engine.StateStarting {
+				continue
+			}
+			brief = append(brief, map[string]any{
+				"id":      it.ID,
+				"state":   it.State,
+				"runtime": it.RuntimeBackend,
+				"version": it.RuntimeVersion,
+				"port":    it.Port,
+			})
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"id":       id,
-			"object":   "model",
-			"owned_by": "unionstudio-engine",
-			"created":  e.ModTime,
-			"loaded":   st == engine.StateReady,
-			"state":    st,
-			"context":  e.Ctx,
+			"id":        name,
+			"object":    "model",
+			"owned_by":  "unionstudio-engine",
+			"created":   e.ModTime,
+			"loaded":    st == engine.StateReady,
+			"state":     st,
+			"context":   e.Ctx,
+			"instances": brief,
+		})
+		return
+	}
+	// 模型名没中，再按实例 ID 找一次：实例 ID 是"模型名#序号"，
+	// 客户端直接用它点名某一份实例时这里要能答上来。
+	for _, inst := range s.mgr.Snapshot() {
+		if !strings.EqualFold(inst.ID, id) {
+			continue
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":         inst.ID,
+			"object":     "model",
+			"owned_by":   "unionstudio-engine",
+			"loaded":     inst.State == engine.StateReady,
+			"state":      inst.State,
+			"context":    inst.Context,
+			"model_name": inst.ModelName,
+			"runtime":    inst.RuntimeBackend,
+			"version":    inst.RuntimeVersion,
+			"port":       inst.Port,
 		})
 		return
 	}
@@ -176,9 +231,10 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request) {
 
 	// 记在途请求：卸载逻辑靠它判断"这个实例上还有没有活着的请求"。
 	// 端口从 BeginRequest 拿，不用户上面的快照：中间可能已经被卸载重建。
-	port, done, ok := s.mgr.BeginRequest(inst.ModelName)
+	// 按实例 ID 记账：同名多份时按模型名会落到"最近就绪"的那份，不一定是这一份。
+	port, done, ok := s.mgr.BeginRequest(inst.ID)
 	if !ok {
-		writeV1Err(w, http.StatusServiceUnavailable, fmt.Sprintf("%s 正在停止或已卸载，稍后重试", inst.ModelName))
+		writeV1Err(w, http.StatusServiceUnavailable, fmt.Sprintf("%s 正在停止或已卸载，稍后重试", inst.ID))
 		return
 	}
 	defer done()
@@ -217,6 +273,7 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("X-Use-Model", inst.ModelName)
+	w.Header().Set("X-Use-Instance", inst.ID)
 	w.WriteHeader(resp.StatusCode)
 
 	flusher, canFlush := w.(http.Flusher)
@@ -263,9 +320,24 @@ func (s *Server) ensureInstance(r *http.Request, model string) (engine.Instance,
 		return best, nil
 	}
 	for _, inst := range ready {
-		if matchModel(inst, want) {
+		// 实例 ID 精确匹配排在最前：同一个模型可以同时加载几份，
+		// 只有实例 ID 能无歧义地点到其中一份。
+		if strings.EqualFold(inst.ID, want) {
 			return inst, nil
 		}
+	}
+	best := engine.Instance{}
+	for _, inst := range ready {
+		if !matchModel(inst, want) {
+			continue
+		}
+		// 同名多份时取最近就绪的一份，行为和"手头就一份"时一致。
+		if best.ID == "" || inst.ReadyAt > best.ReadyAt {
+			best = inst
+		}
+	}
+	if best.ID != "" {
+		return best, nil
 	}
 	return engine.Instance{}, fmt.Errorf("%w：%q（要么没加载，要么还在启动中；GET /v1/models 里 loaded=true 的才可以立刻用）", errModelNotLoaded, model)
 }

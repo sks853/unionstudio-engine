@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -227,11 +228,12 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 // modelRow 是模型库里的一行：扫描到的元数据 + 运行状态 + 收藏 + 最近使用。
 type modelRow struct {
 	model.Entry
-	Loaded   string `json:"loaded"`
-	Progress int    `json:"progress,omitempty"` // 仅加载中有意义：0-100
-	Phase    string `json:"phase,omitempty"`
-	Fav      bool   `json:"fav"`
-	Recent   int64  `json:"recent,omitempty"`
+	Loaded    string            `json:"loaded"`
+	Progress  int               `json:"progress,omitempty"` // 仅加载中有意义：0-100
+	Phase     string            `json:"phase,omitempty"`
+	Fav       bool              `json:"fav"`
+	Recent    int64             `json:"recent,omitempty"`
+	Instances []engine.Instance `json:"instances,omitempty"` // 同一个文件已加载的实例，可能多份
 }
 
 // libraryQuery 是模型库列表的查询条件。过滤、排序、分页都放在服务端做，
@@ -311,16 +313,23 @@ var scanCache struct {
 
 // loadedInfo 返回 模型键 → 状态，以及加载中实例的百分比。
 // 只算真正占着显存的实例，崩溃和已停止的不算。
+// 同一个文件可能加载了多份，列表上只给一个状态：就绪优先于加载中，
+// 进度取所有同文件实例里的最大值，免得一份刚开加载就把"已就绪"顶掉。
 func (s *Server) loadedInfo() (map[string]string, map[string]int, map[string]string) {
 	states := map[string]string{}
 	prog := map[string]int{}
 	phase := map[string]string{}
 	for _, inst := range s.mgr.Snapshot() {
-		if inst.State == engine.StateStarting || inst.State == engine.StateReady {
-			k := model.Key(inst.ModelPath)
+		if inst.State != engine.StateStarting && inst.State != engine.StateReady {
+			continue
+		}
+		k := model.Key(inst.ModelPath)
+		if inst.State == engine.StateReady || states[k] == "" {
 			states[k] = inst.State
-			prog[k] = inst.Progress
 			phase[k] = inst.Phase
+		}
+		if inst.Progress > prog[k] {
+			prog[k] = inst.Progress
 		}
 	}
 	return states, prog, phase
@@ -330,6 +339,28 @@ func (s *Server) loadedInfo() (map[string]string, map[string]int, map[string]str
 func (s *Server) loadedMap() map[string]string {
 	st, _, _ := s.loadedInfo()
 	return st
+}
+
+// instancesOf 列出落在同一份模型文件上的实例，最新启动的排在前面。
+// 同一个文件可以加载多份（换运行时、换参数），详情页据此逐条展示。
+func (s *Server) instancesOf(paths ...string) []engine.Instance {
+	want := map[string]bool{}
+	for _, p := range paths {
+		if p != "" {
+			want[model.Key(p)] = true
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	var out []engine.Instance
+	for _, inst := range s.mgr.Snapshot() {
+		if want[model.Key(inst.ModelPath)] {
+			out = append(out, inst)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt > out[j].StartedAt })
+	return out
 }
 
 // entryHasPath 判断 key 是不是这条记录的某个位置：同一份模型可能同时存在于
@@ -490,12 +521,13 @@ func (s *Server) handleModelOne(w http.ResponseWriter, r *http.Request) {
 		}
 		loaded, prog, phase := s.loadedInfo()
 		writeJSON(w, http.StatusOK, modelRow{
-			Entry:    e,
-			Loaded:   firstNonZero(e, loaded),
-			Progress: firstNonZero(e, prog),
-			Phase:    firstNonZero(e, phase),
-			Fav:      firstNonZero(e, s.favs.Keys()),
-			Recent:   firstNonZero(e, s.recent.All()),
+			Entry:     e,
+			Loaded:    firstNonZero(e, loaded),
+			Progress:  firstNonZero(e, prog),
+			Phase:     firstNonZero(e, phase),
+			Fav:       firstNonZero(e, s.favs.Keys()),
+			Recent:    firstNonZero(e, s.recent.All()),
+			Instances: s.instancesOf(append([]string{e.Path}, e.Paths...)...),
 		})
 		return
 	}
@@ -737,6 +769,36 @@ func (s *Server) handleRuntimeSelect(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rt)
 }
 
+// runtimeByPath 把加载请求里指定的运行时解析成 Probe 过的运行时。
+// 不在已探测列表里的现场探一次；校验口径与「切换默认运行时」一致：
+// 必须是 llama-server，且来自已添加的运行时目录——否则这个接口就成了
+// 「给个路径就跑一个程序」的通道。
+func (s *Server) runtimeByPath(p string) (engine.Runtime, error) {
+	if !engine.LooksLikeServer(p) {
+		return engine.Runtime{}, fmt.Errorf("运行时只能是 llama-server 的可执行文件")
+	}
+	s.mu.Lock()
+	dirs := append([]string(nil), s.cfg.RuntimeDirs...)
+	list := append([]engine.Runtime(nil), s.runtimes...)
+	s.mu.Unlock()
+	if !engine.Authorized(p, dirs) {
+		return engine.Runtime{}, fmt.Errorf("该运行时不在任何已添加的运行时目录内，请先添加它所在的目录")
+	}
+	for _, rt := range list {
+		if strings.EqualFold(rt.Path, p) {
+			if !rt.OK {
+				return rt, fmt.Errorf("该运行时不可用: %s", rt.Err)
+			}
+			return rt, nil
+		}
+	}
+	rt := engine.Probe(p)
+	if !rt.OK {
+		return rt, fmt.Errorf("该运行时不可用: %s", rt.Err)
+	}
+	return rt, nil
+}
+
 func (s *Server) handleInstances(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"instances": s.mgr.Snapshot()})
 }
@@ -762,6 +824,21 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 		source = src
 		req.ModelPath = abs
 	}
+	// 指定了运行时就用它跑这一份实例；没指定则跟随全局默认运行时。
+	if rp := strings.TrimSpace(req.RuntimePath); rp != "" {
+		abs, err := filepath.Abs(rp)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "运行时路径非法")
+			return
+		}
+		rt, err := s.runtimeByPath(abs)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.RuntimePath = rt.Path
+		req.Runtime = rt
+	}
 	inst, err := s.mgr.Load(req)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -777,7 +854,7 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// 返回快照：awaitReady 那边会持续改 State，直接把结构体编码出去是数据竞争。
-	if snap, ok := s.mgr.SnapshotOne(inst.ModelName); ok {
+	if snap, ok := s.mgr.SnapshotOne(inst.ID); ok {
 		body := map[string]any{}
 		if b, mErr := json.Marshal(snap); mErr == nil {
 			_ = json.Unmarshal(b, &body)
@@ -792,7 +869,7 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, body)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"model": inst.ModelName, "state": engine.StateStarting, "params_source": source})
+	writeJSON(w, http.StatusOK, map[string]any{"model": inst.ModelName, "id": inst.ID, "state": engine.StateStarting, "params_source": source})
 }
 
 // resolveParams 处理「参数从哪儿来」。返回来源标记和归一化后的绝对路径。
@@ -876,19 +953,29 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 	case "stop":
 		for _, p := range body.Paths {
 			key := model.Key(p)
+			// 同一个文件可能有几份实例（不同运行时/参数），这里一次全停。
+			var ids []string
 			var name string
 			for _, inst := range s.mgr.Snapshot() {
 				if model.Key(inst.ModelPath) == key {
-					name = inst.ModelName
-					break
+					ids = append(ids, inst.ID)
+					if name == "" {
+						name = inst.ModelName
+					}
 				}
 			}
-			if name == "" {
+			if len(ids) == 0 {
 				results = append(results, result{Path: p, Error: "这个模型没有在运行的实例"})
 				continue
 			}
-			if err := s.mgr.Remove(name); err != nil {
-				results = append(results, result{Path: p, Error: err.Error()})
+			var firstErr error
+			for _, id := range ids {
+				if err := s.mgr.Remove(id); err != nil && firstErr == nil {
+					firstErr = err
+				}
+			}
+			if firstErr != nil {
+				results = append(results, result{Path: p, Error: firstErr.Error()})
 				continue
 			}
 			results = append(results, result{Path: p, OK: true, Model: name})
