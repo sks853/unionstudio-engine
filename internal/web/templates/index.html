@@ -150,6 +150,22 @@
         background:linear-gradient(180deg,#141b26,#111721)}
   .panel-head h2{font-size:14px;margin:0;font-weight:650;letter-spacing:0;white-space:nowrap}
   .panel-head .sub{color:var(--dim);font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* 问号提示：常驻说明改成标题旁边的一个 ?，悬停或键盘聚焦才展开。
+     气泡用 ::after + data-tip，不引 JS，重绘也不会留下残留节点。 */
+  .q{position:relative;display:inline-flex;align-items:center;justify-content:center;
+     width:14px;height:14px;margin-left:6px;flex:none;border:1px solid var(--line2);border-radius:50%;
+     font:600 9.5px/1 var(--mono);color:var(--dim);cursor:help;vertical-align:middle;
+     user-select:none;-webkit-user-select:none}
+  .q::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 6px);z-index:40;
+     width:max-content;max-width:260px;padding:7px 9px;border-radius:8px;
+     background:#0a0e15;border:1px solid var(--line2);color:var(--text);
+     font:400 11.5px/1.5 inherit;letter-spacing:0;text-align:left;white-space:normal;
+     box-shadow:0 10px 28px rgba(0,0,0,.55);opacity:0;visibility:hidden;
+     transition:opacity .12s ease,visibility .12s}
+  .q:hover::after,.q:focus-visible::after{opacity:1;visibility:visible}
+  .q:hover,.q:focus-visible{color:var(--accent);border-color:var(--accent);outline:none}
+  /* 贴着右边界时改挂右边，气泡才不会顶出面板 */
+  .q.r::after{left:auto;right:0}
   .panel-head .right{justify-self:end;display:flex;gap:8px;align-items:center;flex:none}
   .panel-body{padding:16px 18px}
   .panel-body.tight{padding:8px 10px}
@@ -534,7 +550,7 @@
     <header class="top">
       <div id="pageHead">
         <h2 id="pageTitle" style="margin:0;font-size:17px;font-weight:650;letter-spacing:.2px" data-i18n="全局面板">全局面板</h2>
-        <div class="muted" style="font-size:11.5px;margin-top:1px" id="pageSub" data-i18n="运行时状态与已加载实例">运行时状态与已加载实例</div>
+        <div class="muted" style="font-size:11.5px;margin-top:1px" id="pageSub"></div>
       </div>
       <span class="spacer" style="flex:1"></span>
     </header>
@@ -546,13 +562,13 @@
     <div class="stat"><div class="k" data-i18n="已加载实例">已加载实例</div><div class="v" id="sLoaded">—</div><div class="s" id="sLoadedSub">就绪 / 全部</div></div>
     <div class="stat"><div class="k" data-i18n="运行时">运行时</div><div class="v" id="sBackend">—</div><div class="s" id="sRtVer">—</div></div>
     <div class="stat"><div class="k" data-i18n="显存占用">显存占用</div><div class="v" id="sVram">—</div><div class="s" id="sGpu">—</div></div>
-    <div class="stat"><div class="k" data-i18n="并行数">并行数</div><div class="v" id="sConc">—</div><div class="s" data-i18n="各就绪实例之和">各就绪实例之和</div></div>
-    <div class="stat"><div class="k" data-i18n="模型社区">模型社区</div><div class="v" id="sHub">—</div><div class="s" id="sHubSub">离线时不影响本地加载</div></div>
+    <div class="stat"><div class="k" data-i18n="并行数">并行数</div><div class="v" id="sConc">—</div><div class="s" id="sConcSub"></div></div>
+    <div class="stat"><div class="k" data-i18n="模型社区">模型社区</div><div class="v" id="sHub">—</div><div class="s" id="sHubSub"></div></div>
   </section>
 
   <div class="dash2">
     <section class="panel">
-      <div class="panel-head"><h2 data-i18n="服务信息">服务信息</h2><span class="sub" data-i18n="进程、构建与监听">进程、构建与监听</span></div>
+      <div class="panel-head"><h2 data-i18n="服务信息">服务信息</h2></div>
       <div class="props">
         <div class="prow"><span data-i18n="版本">版本</span><b id="dVer">—</b></div>
         <div class="prow"><span data-i18n="构建时间">构建时间</span><b id="dBuilt">—</b></div>
@@ -564,7 +580,7 @@
       </div>
     </section>
     <section class="panel">
-      <div class="panel-head"><h2 data-i18n="模型概览">模型概览</h2><span class="sub" data-i18n="扫描、收藏与异常">扫描、收藏与异常</span></div>
+      <div class="panel-head"><h2 data-i18n="模型概览">模型概览</h2></div>
       <div class="props">
         <div class="prow"><span data-i18n="本地模型">本地模型</span><b id="dTotal">—</b></div>
         <div class="prow"><span data-i18n="视觉模型">视觉模型</span><b id="dVision">—</b></div>
@@ -578,7 +594,7 @@
 
   <section class="panel">
     <div class="panel-head">
-      <h2 data-i18n="已加载实例">已加载实例</h2><span class="sub" id="instSub" data-i18n="加载中的模型会在这里出现">加载中的模型会在这里出现</span>
+      <h2 data-i18n="已加载实例">已加载实例</h2><span class="sub" id="instSub"></span>
     </div>
     <div id="instWrap"><div class="empty" data-i18n="还没有加载任何模型">还没有加载任何模型</div></div>
   </section>
@@ -586,7 +602,7 @@
 
   <section class="page" id="page-runtime">
     <section class="panel">
-      <div class="panel-head"><h2 data-i18n="运行时">运行时</h2><span class="sub" data-i18n="llama-server 的位置、选择与启动参数">llama-server 的位置、选择与启动参数</span>
+      <div class="panel-head"><h2 data-i18n="运行时">运行时</h2>
         <div class="right">
           <button class="primary" onclick="saveRuntime()" data-i18n="保存下面的设置">保存下面的设置</button></div></div>
       <div class="panel-body" id="rtBody"><div class="empty" data-i18n="读取中…">读取中…</div></div>
@@ -595,12 +611,12 @@
 
   <section class="page" id="page-models">
   <section class="panel">
-    <div class="panel-head"><h2 data-i18n="模型搜索目录">模型搜索目录</h2><span class="sub" data-i18n="扫描 GGUF 的位置，可添加多个">扫描 GGUF 的位置，可添加多个</span></div>
+    <div class="panel-head"><h2 data-i18n="模型搜索目录">模型搜索目录</h2></div>
     <div class="panel-body" id="mdBody"><div class="empty" data-i18n="读取中…">读取中…</div></div>
   </section>
   <section class="panel">
     <div class="panel-head">
-      <h2 data-i18n="模型库">模型库</h2><span class="sub" id="modelSub">本地 GGUF</span>
+      <h2 data-i18n="模型库">模型库</h2><span class="sub" id="modelSub"></span>
       <div class="right"><button class="ghost" onclick="refreshModels()" data-i18n="探测模型">探测模型</button></div>
     </div>
     <div class="toolbar">
@@ -695,12 +711,10 @@
     <section class="panel">
       <div class="panel-head">
         <h2 data-i18n="界面语言">界面语言</h2>
-        <span class="sub" data-i18n="切换后立即生效，记在本机">切换后立即生效，记在本机</span>
       </div>
       <div class="panel-body">
         <div class="grid2">
           <div class="field">
-            <label data-i18n="语言">语言</label>
             <select id="c_lang" onchange="setLang(this.value)">
               <option value="zh">简体中文</option>
               <option value="en">English</option>
@@ -721,13 +735,12 @@
       </div>
       <div class="panel-body">
         <div class="field">
-          <label data-i18n="下载目录">下载目录</label>
+          <label><span data-i18n="下载目录">下载目录</span><span class="q" tabindex="0" data-tip="必须是模型目录本身或它的子目录"></span></label>
           <div class="dir-add">
             <input id="set_dl_dir" data-i18n-ph="留空就用第一个模型目录" placeholder="留空就用第一个模型目录">
             <button class="ghost" onclick="pickDownloadDir()" data-i18n="浏览…">浏览…</button>
             <button onclick="saveDownloadDir()" data-i18n="保存">保存</button>
           </div>
-          <div class="hint" data-i18n="必须是模型目录本身或它的子目录，否则下载会被拒绝。">必须是模型目录本身或它的子目录，否则下载会被拒绝。</div>
         </div>
       </div>
     </section>
@@ -771,6 +784,9 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 // 反斜杠被吃掉，最后传成 "<用户目录>..." 这种坏路径。统一走 URI 编码。
 const enc = s => encodeURIComponent(String(s ?? "")).replace(/'/g, "%27");
 const dec = s => { try { return decodeURIComponent(String(s ?? "")); } catch(e){ return String(s ?? ""); } };
+// q 生成「标题旁边的问号」：说明性小字一律收进悬停提示，不再常驻占一行。
+// key 传中文原句（走字典），right=true 时气泡改挂右边，避免在窄容器里顶出去。
+const q = (key, right) => `<span class="q${right ? " r" : ""}" tabindex="0" data-tip="${escAttr(t(key))}">?</span>`;
 const fmtGB = b => !b ? "—" : (b/1073741824).toFixed(2) + " GB";
 const fmtNum = n => (n||0).toLocaleString(LOCALE[LANG] || "zh-CN");
 const fmtDur = s => { if(!s) return "—"; const m=Math.floor(s/60), h=Math.floor(m/60);
@@ -948,7 +964,6 @@ const EN = {
   "已恢复推荐值": "Recommended values restored",
   "基础": "Basics",
   "显存与批处理": "VRAM & batching",
-  "按部署环境自动给初始值": "Pre-filled from this machine",
   "模型上限 {n}": "model limit {n}",
   "卸载层数": "Layers to offload",
   "auto（运行时决定）": "auto (decided at runtime)",
@@ -962,16 +977,11 @@ const EN = {
   "多模态": "Multimodal",
   "留空表示纯文本模型": "leave empty for text-only models",
   "扩展参数": "Extra arguments",
-  "额外启动参数；含空格的参数请用引号包起来。": "Extra launch arguments; quote any argument that contains spaces.",
   "覆盖这个模型的默认参数": "Overwrite this model's default parameters",
   "不勾选则这组参数只作用于本次实例": "Leave it off and these settings apply to this instance only",
   "跟随全局默认": "Follow the global default",
-  "只影响这一份实例": "Affects this instance only",
   "运行中的实例": "Running instances",
-  "同一个模型可以同时加载多份，用实例 ID 区分": "One model can run several instances at once; they're told apart by instance ID",
-  "实例 ID": "Instance ID",
   "上下文 / 并行": "Context / parallel",
-  "在请求里把 model 填成实例 ID，就能指定打到其中某一份。": "Set model to an instance ID in a request to target that one specifically.",
   "再加载一份": "Load another",
   "已停止 {n} 份实例": "Stopped {n} instance(s)",
   "已提交加载，但参数没保存：{e}": "Load submitted, but settings were not saved: {e}",
@@ -989,12 +999,9 @@ const EN = {
   "并发上限": "Concurrency cap",
   "各实例并行数之和": "Sum of per-instance parallelism",
   "还没有加载任何模型": "No models loaded yet",
-  "运行时状态与已加载实例": "Runtime status and loaded instances",
-  "llama-server 的位置、选择与启动参数": "llama-server location, selection and launch options",
   "保存": "Save",
   "读取中…": "Loading…",
   "模型搜索目录": "Model search folders",
-  "扫描 GGUF 的位置，可添加多个": "Folders scanned for GGUF files; multiple allowed",
   "模型库": "Model library",
   "探测模型": "Detect models",
   "按名称 / 架构 / 量化过滤": "Filter by name / arch / quant",
@@ -1015,7 +1022,6 @@ const EN = {
   "运行时搜索目录": "Runtime search folders",
   "使用的运行时": "Active runtime",
   "绑定地址": "Bind address",
-  "只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0。": "Use 127.0.0.1 for this machine only, 0.0.0.0 to allow LAN access.",
   "请填写绑定地址，例如 127.0.0.1": "Enter a bind address, e.g. 127.0.0.1",
   "端口需在 1..65535 之间": "Port must be between 1 and 65535",
   "同时驻留的模型数上限": "Max models loaded at once",
@@ -1107,19 +1113,12 @@ const EN = {
   "等待中": "Waiting",
   // —— 运行时页 ——
   "已重新检测运行时": "Runtime re-detected",
-  "llama-server 搜索、选择与启动参数": "llama-server search, selection and launch options",
-  "模型搜索目录与本地 GGUF": "Model folders and local GGUF files",
   "从模型社区检索并下载 GGUF": "Search ModelScope and download GGUF",
   "读取失败：": "Read failed: ",
-  "在这些目录里找 llama-server，可添加多个": "Folders searched for llama-server; multiple allowed",
   "例如 <运行时目录>": "e.g. <运行时目录>",
-  "除这里添加的目录，还会检查 USE 自身所在目录和系统 PATH；每个目录向下找三层。": "Besides these, USE's own folder and the system PATH are checked; each folder is searched three levels deep.",
   "还没有找到 llama-server，先在上面添加搜索目录": "No llama-server found yet — add a search folder above",
   "也可以直接指定运行时路径": "Or point directly to a runtime",
-  "留空表示按后端优先级自动选（cuda &gt; vulkan &gt; cpu，同后端取新版本）。": "Leave empty to auto-pick by backend priority (cuda > vulkan > cpu; newest build per backend).",
   "高级：手动指定运行时路径": "Advanced: point at a runtime directly",
-  "一般用上面的列表就够了；留空表示按后端优先级自动选（cuda &gt; vulkan &gt; cpu，同后端取新版本）。改这里要点下面的保存。": "The list above is usually enough; empty means auto-pick by backend priority (cuda > vulkan > cpu; newest build per backend). Changes here need the save button below.",
-  "改完需重启": "restart required",
   "还没有添加运行时搜索目录": "No search directory added yet",
   "请输入目录路径": "Enter a folder path",
   "已保存，并把 {d} 加入运行时搜索目录": "Saved, and added {d} to the runtime search folders",
@@ -1138,8 +1137,6 @@ const EN = {
   "已加载": "Loaded",
   "元数据异常": "Bad metadata",
   "分片": "shard",
-  "个实例，每 2 秒刷新": "instances, refreshed every 2s",
-  "加载中的模型会在这里出现": "Models being loaded show up here",
   "加载中": "Loading",
   "停止中": "Stopping",
   "已停止": "Stopped",
@@ -1259,7 +1256,6 @@ const EN = {
   "正在驻留 {n} 个模型": "{n} model(s) resident right now",
   "当前没有 llama-server 进程在跑": "No llama-server process running",
   "全部卸载": "Unload all",
-  "加载模型时才会启动运行时，卸载后自动结束。": "The runtime starts when a model loads and stops when it unloads.",
   "卸载全部 {n} 个实例？正在进行的请求会中断。": "Unload all {n} instance(s)? Requests in flight will be cut off.",
   "已全部卸载": "All unloaded",
   "确认卸载 {n} 个": "Confirm unload {n}",
@@ -1270,24 +1266,17 @@ const EN = {
   "高级：端口与运行时": "Advanced: port and runtime",
   "留空则用模型文件名": "Defaults to the model file name",
   "实例端口": "Instance port",
-  "端口是这一个实例的监听端口，留空就由系统挑一个空闲的。运行时不选则跟随全局默认。": "Listen port of this instance; left empty, a free one is picked. Leave the runtime unset to follow the global default.",
   "导出配置": "Export config",
   "设置": "Settings",
   "界面语言": "Interface language",
-  "语言": "Language",
-  "切换后立即生效，记在本机": "Applies immediately and is remembered on this machine",
-  "界面语言与偏好": "Language and preferences",
   "显存占用": "VRAM usage",
   "模型社区": "ModelScope",
-  "离线时不影响本地加载": "Offline use is unaffected",
   "服务信息": "Service",
-  "进程、构建与监听": "Process, build and listener",
   "构建时间": "Built",
   "运行时长": "Uptime",
   "监听地址": "Listening on",
   "模型占用": "Model storage",
   "模型概览": "Library at a glance",
-  "扫描、收藏与异常": "Scan, favourites and problems",
   "视觉模型": "Vision models",
   "最近加载": "Recently used",
   "异常模型": "Broken models",
@@ -1296,14 +1285,11 @@ const EN = {
   "未知": "Unknown",
   "显卡": "GPU",
   "没有探测到 NVIDIA 显卡": "No NVIDIA GPU detected",
-  "连不上模型社区，本地模型与加载不受影响": "ModelScope unreachable — local models and loading still work",
-  "模型仓库可用，本地功能不依赖网络": "Repository page available; local features need no network",
   "个目录": "dirs",
   "个模型": "models",
   "进行中": "running",
   "离线：连不上模型社区，检索和下载稍后再试。本地模型、加载与运行不受影响。": "Offline: cannot reach ModelScope, retry search and download later. Local models, loading and running are unaffected.",
   "并行数": "Parallel slots",
-  "各就绪实例之和": "sum over ready instances",
   "配置导入 / 导出": "Config import / export",
   "导入配置": "Import config",
   "配置结构": "schema",
@@ -1325,19 +1311,12 @@ const EN = {
   "正常（35%）": "Normal (35%)",
   "谨慎（40%）": "Cautious (40%)",
   "严格（50%）": "Strict (50%)",
-  "档位越严越不容易 OOM，代价是上下文或 GPU 层数会更低。": "Stricter levels make OOM less likely, at the cost of a smaller context or fewer GPU layers.",
   "OpenAI 入口": "OpenAI endpoint",
-  "只在这些目录里查找 llama-server。": "Only these directories are searched for llama-server.",
-  "留空表示不指定；下面列表里点选哪一份才用哪一份，程序不会自动替你选。改这里要点下面的保存。": "Leave empty to choose nothing; whichever entry you click in the list below is the one used — the app never picks for you. After editing this, click Save below.",
   "还没选定": "Not selected",
-  "在下面的列表里点选一份运行时；不点选就一直空着。": "Pick one runtime in the list below; until you do, this stays empty.",
-  "0 表示不限，同时驻留几个由显存决定；填正数才会按这个数限制，超限时先卸掉空闲的模型。": "0 means unlimited: how many models stay resident is decided by VRAM. A positive number is enforced, and an idle model is unloaded first when the limit is reached.",
   "下载位置": "Download location",
-  "模型文件下载到哪里；留空就用第一个模型目录": "Where model files are saved; leave empty to use the first model folder",
   "下载目录": "Download folder",
   "留空就用第一个模型目录": "Leave empty to use the first model folder",
   "浏览…": "Browse…",
-  "必须是模型目录本身或它的子目录，否则下载会被拒绝。": "Must be a model folder itself or a subfolder of one, otherwise the download is refused.",
   "已保存下载位置": "Download location saved",
   "删除文件": "Delete file",
   "将删除 {f} 以及同目录下同名的分片文件，模型库里的这条记录随后也会消失。": "Deletes {f} and its shard files in the same folder. The entry also disappears from the model library.",
@@ -1384,12 +1363,8 @@ const RU = {
   "模型仓库": "Репозиторий моделей",
   "设置": "Настройки",
   "界面语言": "Язык интерфейса",
-  "语言": "Язык",
-  "界面语言与偏好": "Язык и предпочтения",
-  "切换后立即生效，记在本机": "Применяется сразу, запоминается на этом устройстве",
   "本地模型运行时": "Локальная среда моделей",
   "工作区": "Рабочая область",
-  "运行时状态与已加载实例": "Состояние среды и загруженные экземпляры",
   "本地模型": "Локальные модели",
   "已加载实例": "Загруженные экземпляры",
   "并发上限": "Лимит параллелизма",
@@ -1480,7 +1455,6 @@ const RU = {
   "已完成": "Завершено",
   "暂无数据": "Нет данных",
   "还没有加载任何模型": "Модели ещё не загружены",
-  "加载中的模型会在这里出现": "Загружаемые модели появятся здесь",
   "没有可用的 llama-server": "Нет доступного llama-server",
   "请填写绑定地址，例如 127.0.0.1": "Укажите адрес привязки, например 127.0.0.1",
   "端口需在 1..65535 之间": "Порт должен быть от 1 до 65535",
@@ -1497,9 +1471,6 @@ const RU = {
   "下载任务": "Загрузки",
   "暂无下载任务": "Задач загрузки нет",
   "从模型社区检索并下载 GGUF": "Поиск и загрузка GGUF с ModelScope",
-  "模型搜索目录与本地 GGUF": "Папки моделей и локальные GGUF",
-  "llama-server 的位置、选择与启动参数": "Расположение, выбор и параметры запуска llama-server",
-  "扫描 GGUF 的位置，可添加多个": "Папки с GGUF, можно несколько",
   "模型搜索目录": "Папки поиска моделей",
   "也可以直接指定运行时路径": "Можно указать путь к среде выполнения напрямую",
   "仅 GGUF": "Только GGUF",
@@ -1530,15 +1501,12 @@ const RU = {
   "返回模型库": "Назад в библиотеку",
   "显存占用": "Занято VRAM",
   "模型社区": "ModelScope",
-  "离线时不影响本地加载": "Офлайн-режим не затрагивает",
   "服务信息": "Сервис",
-  "进程、构建与监听": "Процесс, сборка и прослушивание",
   "构建时间": "Сборка",
   "运行时长": "Время работы",
   "监听地址": "Прослушивание",
   "模型占用": "Объём моделей",
   "模型概览": "Обзор библиотеки",
-  "扫描、收藏与异常": "Сканирование, избранное и проблемы",
   "视觉模型": "Модели со зрением",
   "最近加载": "Недавно использованные",
   "异常模型": "Сломанные модели",
@@ -1547,14 +1515,11 @@ const RU = {
   "未知": "Неизвестно",
   "显卡": "GPU",
   "没有探测到 NVIDIA 显卡": "NVIDIA GPU не обнаружен",
-  "连不上模型社区，本地模型与加载不受影响": "ModelScope недоступен — локальные модели и загрузка работают",
-  "模型仓库可用，本地功能不依赖网络": "Репозиторий доступен; локальные функции не требуют сети",
   "个目录": "каталогов",
   "个模型": "моделей",
   "进行中": "выполняется",
   "离线：连不上模型社区，检索和下载稍后再试。本地模型、加载与运行不受影响。": "Офлайн: ModelScope недоступен, повторите поиск и загрузку позже. Локальные модели, загрузка и работа не затронуты.",
   "并行数": "Параллельных слотов",
-  "各就绪实例之和": "сумма по готовым экземплярам",
   "配置导入 / 导出": "Импорт / экспорт конфигурации",
   "导入配置": "Импорт конфигурации",
   "配置结构": "схема",
@@ -1576,24 +1541,15 @@ const RU = {
   "正常（35%）": "Обычно (35%)",
   "谨慎（40%）": "Осторожно (40%)",
   "严格（50%）": "Строго (50%)",
-  "档位越严越不容易 OOM，代价是上下文或 GPU 层数会更低。": "Чем строже уровень, тем ниже риск OOM — ценой меньшего контекста или меньшего числа слоёв на GPU.",
   "OpenAI 入口": "Точка OpenAI",
-  "只在这些目录里查找 llama-server。": "llama-server ищется только в этих каталогах.",
-  "留空表示不指定；下面列表里点选哪一份才用哪一份，程序不会自动替你选。改这里要点下面的保存。": "Оставьте пустым, чтобы ничего не выбирать: используется только та запись, которую вы отметили в списке ниже, программа не выбирает за вас. После правки нажмите «Сохранить» ниже.",
   "还没选定": "Не выбрано",
-  "在下面的列表里点选一份运行时；不点选就一直空着。": "Выберите один рантайм в списке ниже; пока не выберете, здесь будет пусто.",
-  "0 表示不限，同时驻留几个由显存决定；填正数才会按这个数限制，超限时先卸掉空闲的模型。": "0 — без ограничений: сколько моделей держать в памяти, решает видеопамять. Ограничение действует только при положительном числе; при превышении сначала выгружается простаивающая модель.",
-  "加载模型时才会启动运行时，卸载后自动结束。": "Среда запускается при загрузке модели и завершается при выгрузке.",
   "还没有添加运行时搜索目录": "Каталоги поиска ещё не добавлены",
   "高级：手动指定运行时路径": "Дополнительно: указать путь к среде выполнения",
   "这里限制同时驻留几个模型。": "Здесь задаётся, сколько моделей может одновременно находиться в памяти.",
-  "额外启动参数；含空格的参数请用引号包起来。": "Дополнительные параметры запуска; параметры с пробелами заключайте в кавычки.",
   "下载位置": "Папка загрузки",
-  "模型文件下载到哪里；留空就用第一个模型目录": "Куда сохранять файлы моделей; пусто — первая папка моделей",
   "下载目录": "Папка загрузки",
   "留空就用第一个模型目录": "Пусто — первая папка моделей",
   "浏览…": "Обзор…",
-  "必须是模型目录本身或它的子目录，否则下载会被拒绝。": "Должна быть папкой моделей или её подпапкой, иначе загрузка будет отклонена.",
   "已保存下载位置": "Папка загрузки сохранена",
   "删除文件": "Удалить файл",
   "将删除 {f} 以及同目录下同名的分片文件，模型库里的这条记录随后也会消失。": "Будут удалены {f} и его части в той же папке. Запись также исчезнет из библиотеки моделей.",
@@ -1638,12 +1594,8 @@ const FR = {
   "模型仓库": "Dépôt de modèles",
   "设置": "Réglages",
   "界面语言": "Langue de l’interface",
-  "语言": "Langue",
-  "界面语言与偏好": "Langue et préférences",
-  "切换后立即生效，记在本机": "Appliqué immédiatement et mémorisé sur cette machine",
   "本地模型运行时": "Runtime de modèles local",
   "工作区": "Espace de travail",
-  "运行时状态与已加载实例": "État du runtime et instances chargées",
   "本地模型": "Modèles locaux",
   "已加载实例": "Instances chargées",
   "并发上限": "Limite de concurrence",
@@ -1734,7 +1686,6 @@ const FR = {
   "已完成": "Terminé",
   "暂无数据": "Aucune donnée",
   "还没有加载任何模型": "Aucun modèle chargé pour l’instant",
-  "加载中的模型会在这里出现": "Les modèles en cours de chargement apparaîtront ici",
   "没有可用的 llama-server": "Aucun llama-server utilisable",
   "请填写绑定地址，例如 127.0.0.1": "Indiquez une adresse d’écoute, par ex. 127.0.0.1",
   "端口需在 1..65535 之间": "Le port doit être entre 1 et 65535",
@@ -1751,9 +1702,6 @@ const FR = {
   "下载任务": "Téléchargements",
   "暂无下载任务": "Aucun téléchargement",
   "从模型社区检索并下载 GGUF": "Rechercher et télécharger des GGUF depuis ModelScope",
-  "模型搜索目录与本地 GGUF": "Dossiers de modèles et GGUF locaux",
-  "llama-server 的位置、选择与启动参数": "Emplacement, choix et options de lancement de llama-server",
-  "扫描 GGUF 的位置，可添加多个": "Dossiers scannés pour les GGUF, plusieurs possibles",
   "模型搜索目录": "Dossiers de modèles",
   "也可以直接指定运行时路径": "Vous pouvez aussi indiquer directement le runtime",
   "仅 GGUF": "GGUF uniquement",
@@ -1784,15 +1732,12 @@ const FR = {
   "返回模型库": "Retour à la bibliothèque",
   "显存占用": "VRAM utilisée",
   "模型社区": "ModelScope",
-  "离线时不影响本地加载": "L’usage hors ligne n’est pas affecté",
   "服务信息": "Service",
-  "进程、构建与监听": "Processus, build et écoute",
   "构建时间": "Build",
   "运行时长": "Durée de service",
   "监听地址": "Écoute",
   "模型占用": "Stockage des modèles",
   "模型概览": "Vue de la bibliothèque",
-  "扫描、收藏与异常": "Analyse, favoris et anomalies",
   "视觉模型": "Modèles vision",
   "最近加载": "Utilisés récemment",
   "异常模型": "Modèles en erreur",
@@ -1801,14 +1746,11 @@ const FR = {
   "未知": "Inconnu",
   "显卡": "GPU",
   "没有探测到 NVIDIA 显卡": "Aucun GPU NVIDIA détecté",
-  "连不上模型社区，本地模型与加载不受影响": "ModelScope injoignable — les modèles locaux fonctionnent",
-  "模型仓库可用，本地功能不依赖网络": "Dépôt disponible ; les fonctions locales n’ont pas besoin du réseau",
   "个目录": "dossiers",
   "个模型": "modèles",
   "进行中": "en cours",
   "离线：连不上模型社区，检索和下载稍后再试。本地模型、加载与运行不受影响。": "Hors ligne : ModelScope injoignable, réessayez la recherche et le téléchargement plus tard. Les modèles locaux, le chargement et l’exécution ne sont pas affectés.",
   "并行数": "Créneaux parallèles",
-  "各就绪实例之和": "somme des instances prêtes",
   "配置导入 / 导出": "Import / export de configuration",
   "导入配置": "Importer la configuration",
   "配置结构": "schéma",
@@ -1830,24 +1772,15 @@ const FR = {
   "正常（35%）": "Normal (35 %)",
   "谨慎（40%）": "Prudent (40 %)",
   "严格（50%）": "Strict (50 %)",
-  "档位越严越不容易 OOM，代价是上下文或 GPU 层数会更低。": "Plus le niveau est strict, moins le risque d’OOM est élevé, au prix d’un contexte ou d’un nombre de couches GPU plus réduits.",
   "OpenAI 入口": "Point d'accès OpenAI",
-  "只在这些目录里查找 llama-server。": "llama-server n’est recherché que dans ces dossiers.",
-  "留空表示不指定；下面列表里点选哪一份才用哪一份，程序不会自动替你选。改这里要点下面的保存。": "Laissez vide pour ne rien choisir : seule l'entrée cliquée dans la liste ci-dessous est utilisée, l'application ne choisit jamais à votre place. Après modification, cliquez sur Enregistrer ci-dessous.",
   "还没选定": "Non sélectionné",
-  "在下面的列表里点选一份运行时；不点选就一直空着。": "Choisissez un runtime dans la liste ci-dessous ; tant que vous ne le faites pas, ce champ reste vide.",
   "高级：手动指定运行时路径": "Avancé : indiquer directement le runtime",
   "还没有添加运行时搜索目录": "Aucun dossier de recherche ajouté",
-  "加载模型时才会启动运行时，卸载后自动结束。": "Le runtime démarre au chargement d’un modèle et s’arrête au déchargement.",
   "这里限制同时驻留几个模型。": "Cette valeur limite le nombre de modèles résidents simultanément.",
-  "额外启动参数；含空格的参数请用引号包起来。": "Arguments de lancement supplémentaires ; mettez entre guillemets ceux qui contiennent des espaces.",
-  "0 表示不限，同时驻留几个由显存决定；填正数才会按这个数限制，超限时先卸掉空闲的模型。": "0 = illimité : le nombre de modèles résidents dépend de la VRAM. Seule une valeur positive est appliquée, et un modèle inactif est déchargé en premier en cas de dépassement.",
   "下载位置": "Dossier de téléchargement",
-  "模型文件下载到哪里；留空就用第一个模型目录": "Où enregistrer les fichiers de modèles ; vide = premier dossier de modèles",
   "下载目录": "Dossier de téléchargement",
   "留空就用第一个模型目录": "Vide = premier dossier de modèles",
   "浏览…": "Parcourir…",
-  "必须是模型目录本身或它的子目录，否则下载会被拒绝。": "Doit être un dossier de modèles ou l'un de ses sous-dossiers, sinon le téléchargement est refusé.",
   "已保存下载位置": "Dossier de téléchargement enregistré",
   "删除文件": "Supprimer le fichier",
   "将删除 {f} 以及同目录下同名的分片文件，模型库里的这条记录随后也会消失。": "Supprime {f} et ses fragments dans le même dossier. L'entrée disparaît aussi de la bibliothèque.",
@@ -1892,12 +1825,8 @@ const DE = {
   "模型仓库": "Modellarchiv",
   "设置": "Einstellungen",
   "界面语言": "Oberflächensprache",
-  "语言": "Sprache",
-  "界面语言与偏好": "Sprache und Voreinstellungen",
-  "切换后立即生效，记在本机": "Gilt sofort und wird auf diesem Gerät gemerkt",
   "本地模型运行时": "Lokale Modell-Laufzeit",
   "工作区": "Arbeitsbereich",
-  "运行时状态与已加载实例": "Laufzeitstatus und geladene Instanzen",
   "本地模型": "Lokale Modelle",
   "已加载实例": "Geladene Instanzen",
   "并发上限": "Parallelitätslimit",
@@ -1988,7 +1917,6 @@ const DE = {
   "已完成": "Abgeschlossen",
   "暂无数据": "Keine Daten",
   "还没有加载任何模型": "Noch keine Modelle geladen",
-  "加载中的模型会在这里出现": "Modelle, die gerade laden, erscheinen hier",
   "没有可用的 llama-server": "Kein nutzbarer llama-server",
   "请填写绑定地址，例如 127.0.0.1": "Bindeadresse angeben, z. B. 127.0.0.1",
   "端口需在 1..65535 之间": "Port muss zwischen 1 und 65535 liegen",
@@ -2005,9 +1933,6 @@ const DE = {
   "下载任务": "Downloads",
   "暂无下载任务": "Keine Downloads",
   "从模型社区检索并下载 GGUF": "GGUF auf ModelScope suchen und laden",
-  "模型搜索目录与本地 GGUF": "Modellordner und lokale GGUF",
-  "llama-server 的位置、选择与启动参数": "Ort, Auswahl und Startoptionen von llama-server",
-  "扫描 GGUF 的位置，可添加多个": "Ordner mit GGUF, mehrere möglich",
   "模型搜索目录": "Modell-Suchordner",
   "也可以直接指定运行时路径": "Alternativ den Pfad zur Laufzeit direkt angeben",
   "仅 GGUF": "Nur GGUF",
@@ -2038,15 +1963,12 @@ const DE = {
   "返回模型库": "Zurück zur Bibliothek",
   "显存占用": "VRAM belegt",
   "模型社区": "ModelScope",
-  "离线时不影响本地加载": "Offline-Betrieb bleibt unberührt",
   "服务信息": "Dienst",
-  "进程、构建与监听": "Prozess, Build und Listener",
   "构建时间": "Build",
   "运行时长": "Laufzeit",
   "监听地址": "Lauscht auf",
   "模型占用": "Modellspeicher",
   "模型概览": "Bibliothek im Überblick",
-  "扫描、收藏与异常": "Scan, Favoriten und Fehler",
   "视觉模型": "Vision-Modelle",
   "最近加载": "Zuletzt genutzt",
   "异常模型": "Fehlerhafte Modelle",
@@ -2055,14 +1977,11 @@ const DE = {
   "未知": "Unbekannt",
   "显卡": "GPU",
   "没有探测到 NVIDIA 显卡": "Keine NVIDIA-GPU gefunden",
-  "连不上模型社区，本地模型与加载不受影响": "ModelScope nicht erreichbar — lokale Modelle laufen weiter",
-  "模型仓库可用，本地功能不依赖网络": "Repository verfügbar; lokale Funktionen brauchen kein Netz",
   "个目录": "Ordner",
   "个模型": "Modelle",
   "进行中": "läuft",
   "离线：连不上模型社区，检索和下载稍后再试。本地模型、加载与运行不受影响。": "Offline: ModelScope nicht erreichbar, Suche und Download später erneut versuchen. Lokale Modelle, Laden und Ausführen sind nicht betroffen.",
   "并行数": "Parallele Slots",
-  "各就绪实例之和": "Summe der bereiten Instanzen",
   "配置导入 / 导出": "Konfiguration importieren / exportieren",
   "导入配置": "Konfiguration importieren",
   "配置结构": "Schema",
@@ -2084,24 +2003,15 @@ const DE = {
   "正常（35%）": "Normal (35 %)",
   "谨慎（40%）": "Vorsichtig (40 %)",
   "严格（50%）": "Streng (50 %)",
-  "档位越严越不容易 OOM，代价是上下文或 GPU 层数会更低。": "Strengere Stufen senken das OOM-Risiko – auf Kosten eines kleineren Kontexts bzw. weniger GPU-Layer.",
   "OpenAI 入口": "OpenAI-Endpunkt",
-  "只在这些目录里查找 llama-server。": "llama-server wird nur in diesen Ordnern gesucht.",
   "高级：手动指定运行时路径": "Erweitert: Laufzeit direkt angeben",
-  "留空表示不指定；下面列表里点选哪一份才用哪一份，程序不会自动替你选。改这里要点下面的保存。": "Leer lassen heißt: nichts festlegen. Verwendet wird nur der Eintrag, den Sie unten in der Liste anklicken — das Programm wählt nie selbst. Nach dem Ändern unten auf Speichern klicken.",
   "还没有添加运行时搜索目录": "Noch kein Suchordner hinzugefügt",
   "还没选定": "Nicht ausgewählt",
-  "加载模型时才会启动运行时，卸载后自动结束。": "Die Laufzeit startet beim Laden eines Modells und endet beim Entladen.",
   "这里限制同时驻留几个模型。": "Hier wird begrenzt, wie viele Modelle gleichzeitig resident bleiben.",
-  "额外启动参数；含空格的参数请用引号包起来。": "Zusätzliche Startargumente; Argumente mit Leerzeichen in Anführungszeichen setzen.",
-  "在下面的列表里点选一份运行时；不点选就一直空着。": "Wählen Sie unten in der Liste eine Runtime; bis dahin bleibt das Feld leer.",
-  "0 表示不限，同时驻留几个由显存决定；填正数才会按这个数限制，超限时先卸掉空闲的模型。": "0 = unbegrenzt: Wie viele Modelle resident bleiben, entscheidet der VRAM. Nur eine positive Zahl wird durchgesetzt; bei Überschreitung wird zuerst ein untätiges Modell entladen.",
   "下载位置": "Download-Ordner",
-  "模型文件下载到哪里；留空就用第一个模型目录": "Wohin Modelldateien gespeichert werden; leer = erster Modellordner",
   "下载目录": "Download-Ordner",
   "留空就用第一个模型目录": "Leer = erster Modellordner",
   "浏览…": "Durchsuchen…",
-  "必须是模型目录本身或它的子目录，否则下载会被拒绝。": "Muss ein Modellordner oder dessen Unterordner sein, sonst wird der Download abgelehnt.",
   "已保存下载位置": "Download-Ordner gespeichert",
   "删除文件": "Datei löschen",
   "将删除 {f} 以及同目录下同名的分片文件，模型库里的这条记录随后也会消失。": "Löscht {f} und dessen Teildateien im selben Ordner. Der Eintrag verschwindet auch aus der Modellbibliothek.",
@@ -2146,12 +2056,8 @@ const JA = {
   "模型仓库": "モデルリポジトリ",
   "设置": "設定",
   "界面语言": "表示言語",
-  "语言": "言語",
-  "界面语言与偏好": "表示言語と設定",
-  "切换后立即生效，记在本机": "すぐ反映され、この端末に記憶されます",
   "本地模型运行时": "ローカルモデルランタイム",
   "工作区": "ワークスペース",
-  "运行时状态与已加载实例": "ランタイム状態と読み込み済みインスタンス",
   "本地模型": "ローカルモデル",
   "已加载实例": "読み込み済みインスタンス",
   "并发上限": "並列上限",
@@ -2242,7 +2148,6 @@ const JA = {
   "已完成": "完了",
   "暂无数据": "データなし",
   "还没有加载任何模型": "まだモデルを読み込んでいません",
-  "加载中的模型会在这里出现": "読み込み中のモデルがここに表示されます",
   "没有可用的 llama-server": "使用できる llama-server がありません",
   "请填写绑定地址，例如 127.0.0.1": "バインドアドレスを入力してください（例 127.0.0.1）",
   "端口需在 1..65535 之间": "ポートは 1〜65535 の範囲で指定してください",
@@ -2259,9 +2164,6 @@ const JA = {
   "下载任务": "ダウンロード",
   "暂无下载任务": "ダウンロードはありません",
   "从模型社区检索并下载 GGUF": "ModelScope で GGUF を検索してダウンロード",
-  "模型搜索目录与本地 GGUF": "モデルフォルダーとローカル GGUF",
-  "llama-server 的位置、选择与启动参数": "llama-server の場所・選択・起動オプション",
-  "扫描 GGUF 的位置，可添加多个": "GGUF を探すフォルダー（複数可）",
   "模型搜索目录": "モデル検索フォルダー",
   "也可以直接指定运行时路径": "ランタイムのパスを直接指定することもできます",
   "仅 GGUF": "GGUF のみ",
@@ -2292,15 +2194,12 @@ const JA = {
   "返回模型库": "ライブラリに戻る",
   "显存占用": "VRAM 使用率",
   "模型社区": "ModelScope",
-  "离线时不影响本地加载": "オフラインでも影響なし",
   "服务信息": "サービス",
-  "进程、构建与监听": "プロセス・ビルド・待受",
   "构建时间": "ビルド日時",
   "运行时长": "稼働時間",
   "监听地址": "待受アドレス",
   "模型占用": "モデル容量",
   "模型概览": "ライブラリ概況",
-  "扫描、收藏与异常": "スキャン・お気に入り・異常",
   "视觉模型": "ビジョンモデル",
   "最近加载": "最近使ったモデル",
   "异常模型": "異常なモデル",
@@ -2309,14 +2208,11 @@ const JA = {
   "未知": "不明",
   "显卡": "GPU",
   "没有探测到 NVIDIA 显卡": "NVIDIA GPU が見つかりません",
-  "连不上模型社区，本地模型与加载不受影响": "ModelScope に接続できません。ローカルモデルは利用できます",
-  "模型仓库可用，本地功能不依赖网络": "リポジトリ利用可。ローカル機能はネット不要",
   "个目录": "フォルダー",
   "个模型": "モデル",
   "进行中": "実行中",
   "离线：连不上模型社区，检索和下载稍后再试。本地模型、加载与运行不受影响。": "オフライン：ModelScope に接続できません。検索とダウンロードは後で再試行してください。ローカルモデルの読み込みと実行は影響を受けません。",
   "并行数": "並列スロット",
-  "各就绪实例之和": "準備完了インスタンスの合計",
   "配置导入 / 导出": "構成のインポート / エクスポート",
   "导入配置": "構成をインポート",
   "配置结构": "スキーマ",
@@ -2339,23 +2235,14 @@ const JA = {
   "谨慎（40%）": "慎重（40%）",
   "严格（50%）": "厳格（50%）",
   "高级：手动指定运行时路径": "詳細: ランタイムのパスを直接指定",
-  "档位越严越不容易 OOM，代价是上下文或 GPU 层数会更低。": "厳しくするほど OOM しにくくなりますが、その分コンテキストや GPU レイヤーは少なくなります。",
   "OpenAI 入口": "OpenAI エンドポイント",
   "还没有添加运行时搜索目录": "検索フォルダがまだ追加されていません",
-  "只在这些目录里查找 llama-server。": "llama-server はここに追加したフォルダだけを探します。",
-  "留空表示不指定；下面列表里点选哪一份才用哪一份，程序不会自动替你选。改这里要点下面的保存。": "空欄なら未指定です。下の一覧でクリックしたものだけを使い、プログラムが勝手に選ぶことはありません。変更したら下の保存を押してください。",
-  "加载模型时才会启动运行时，卸载后自动结束。": "ランタイムはモデルの読み込み時に起動し、解放すると終了します。",
   "这里限制同时驻留几个模型。": "同時に常駐できるモデル数を制限します。",
-  "额外启动参数；含空格的参数请用引号包起来。": "追加の起動引数です。空白を含む引数は引用符で囲んでください。",
   "还没选定": "未選択",
-  "在下面的列表里点选一份运行时；不点选就一直空着。": "下の一覧から実行環境を一つ選んでください。選ぶまで空のままです。",
-  "0 表示不限，同时驻留几个由显存决定；填正数才会按这个数限制，超限时先卸掉空闲的模型。": "0 は無制限です。同時に常駐できるモデル数は VRAM 次第で、正の数を入れたときだけ制限されます（超過時は空いているモデルを先に解放）。",
   "下载位置": "ダウンロード先",
-  "模型文件下载到哪里；留空就用第一个模型目录": "モデルファイルの保存先。空欄なら最初のモデルフォルダーを使います",
   "下载目录": "ダウンロード先フォルダー",
   "留空就用第一个模型目录": "空欄なら最初のモデルフォルダー",
   "浏览…": "参照…",
-  "必须是模型目录本身或它的子目录，否则下载会被拒绝。": "モデルフォルダー本体かそのサブフォルダーにしてください。それ以外はダウンロードが拒否されます。",
   "已保存下载位置": "ダウンロード先を保存しました",
   "删除文件": "ファイルを削除",
   "将删除 {f} 以及同目录下同名的分片文件，模型库里的这条记录随后也会消失。": "{f} と同じフォルダー内の分割ファイルを削除します。モデルライブラリの項目も消えます。",
@@ -2400,12 +2287,8 @@ const KO = {
   "模型仓库": "모델 저장소",
   "设置": "설정",
   "界面语言": "인터페이스 언어",
-  "语言": "언어",
-  "界面语言与偏好": "언어 및 환경설정",
-  "切换后立即生效，记在本机": "즉시 적용되며 이 기기에 기억됩니다",
   "本地模型运行时": "로컬 모델 런타임",
   "工作区": "작업 공간",
-  "运行时状态与已加载实例": "런타임 상태 및 로드된 인스턴스",
   "本地模型": "로컬 모델",
   "已加载实例": "로드된 인스턴스",
   "并发上限": "동시성 한도",
@@ -2496,7 +2379,6 @@ const KO = {
   "已完成": "완료됨",
   "暂无数据": "데이터 없음",
   "还没有加载任何模型": "아직 모델을 로드하지 않았습니다",
-  "加载中的模型会在这里出现": "로드 중인 모델이 여기에 표시됩니다",
   "没有可用的 llama-server": "사용할 수 있는 llama-server 없음",
   "请填写绑定地址，例如 127.0.0.1": "바인드 주소를 입력하세요(예: 127.0.0.1)",
   "端口需在 1..65535 之间": "포트는 1~65535 범위여야 합니다",
@@ -2513,9 +2395,6 @@ const KO = {
   "下载任务": "다운로드",
   "暂无下载任务": "다운로드 작업 없음",
   "从模型社区检索并下载 GGUF": "ModelScope에서 GGUF 검색 및 다운로드",
-  "模型搜索目录与本地 GGUF": "모델 폴더와 로컬 GGUF",
-  "llama-server 的位置、选择与启动参数": "llama-server 위치, 선택 및 실행 옵션",
-  "扫描 GGUF 的位置，可添加多个": "GGUF를 찾을 폴더, 여러 개 가능",
   "模型搜索目录": "모델 검색 폴더",
   "也可以直接指定运行时路径": "런타임 경로를 직접 지정할 수도 있습니다",
   "仅 GGUF": "GGUF만",
@@ -2546,15 +2425,12 @@ const KO = {
   "返回模型库": "라이브러리로 돌아가기",
   "显存占用": "VRAM 사용률",
   "模型社区": "ModelScope",
-  "离线时不影响本地加载": "오프라인에서도 영향 없음",
   "服务信息": "서비스",
-  "进程、构建与监听": "프로세스, 빌드, 수신",
   "构建时间": "빌드 시각",
   "运行时长": "가동 시간",
   "监听地址": "수신 주소",
   "模型占用": "모델 용량",
   "模型概览": "라이브러리 개요",
-  "扫描、收藏与异常": "검사, 즐겨찾기, 이상",
   "视觉模型": "비전 모델",
   "最近加载": "최근 사용",
   "异常模型": "이상 모델",
@@ -2563,14 +2439,11 @@ const KO = {
   "未知": "알 수 없음",
   "显卡": "GPU",
   "没有探测到 NVIDIA 显卡": "NVIDIA GPU를 찾지 못했습니다",
-  "连不上模型社区，本地模型与加载不受影响": "ModelScope에 연결할 수 없습니다. 로컬 모델은 그대로 사용 가능",
-  "模型仓库可用，本地功能不依赖网络": "저장소 사용 가능, 로컬 기능은 네트워크 불필요",
   "个目录": "폴더",
   "个模型": "모델",
   "进行中": "진행 중",
   "离线：连不上模型社区，检索和下载稍后再试。本地模型、加载与运行不受影响。": "오프라인: ModelScope에 연결할 수 없습니다. 검색과 다운로드를 나중에 다시 시도하세요. 로컬 모델 로드와 실행은 영향받지 않습니다.",
   "并行数": "병렬 슬롯",
-  "各就绪实例之和": "준비된 인스턴스 합계",
   "配置导入 / 导出": "구성 가져오기 / 내보내기",
   "导入配置": "구성 가져오기",
   "配置结构": "스키마",
@@ -2594,22 +2467,13 @@ const KO = {
   "谨慎（40%）": "신중(40%)",
   "严格（50%）": "엄격(50%)",
   "还没有添加运行时搜索目录": "아직 추가된 검색 폴더가 없습니다",
-  "档位越严越不容易 OOM，代价是上下文或 GPU 层数会更低。": "엄격할수록 OOM 위험은 줄지만, 그만큼 컨텍스트나 GPU 레이어가 줄어듭니다.",
   "OpenAI 入口": "OpenAI 엔드포인트",
-  "只在这些目录里查找 llama-server。": "llama-server는 여기에 추가한 폴더에서만 찾습니다.",
-  "加载模型时才会启动运行时，卸载后自动结束。": "런타임은 모델을 로드할 때 시작하고 언로드하면 종료됩니다.",
   "这里限制同时驻留几个模型。": "동시에 상주할 수 있는 모델 수를 제한합니다.",
-  "额外启动参数；含空格的参数请用引号包起来。": "추가 실행 인수입니다. 공백이 포함된 인수는 따옴표로 감싸세요.",
-  "留空表示不指定；下面列表里点选哪一份才用哪一份，程序不会自动替你选。改这里要点下面的保存。": "비워 두면 지정하지 않은 상태입니다. 아래 목록에서 클릭한 것만 사용하며 프로그램이 임의로 고르지 않습니다. 수정 후 아래 저장을 누르세요.",
   "还没选定": "미선택",
-  "在下面的列表里点选一份运行时；不点选就一直空着。": "아래 목록에서 런타임을 하나 선택하세요. 선택하기 전까지는 비어 있습니다.",
-  "0 表示不限，同时驻留几个由显存决定；填正数才会按这个数限制，超限时先卸掉空闲的模型。": "0은 무제한입니다. 동시에 상주할 모델 수는 VRAM이 결정하며, 양수를 넣었을 때만 제한되고 초과 시 유휴 모델을 먼저 내립니다.",
   "下载位置": "다운로드 위치",
-  "模型文件下载到哪里；留空就用第一个模型目录": "모델 파일을 저장할 위치입니다. 비워 두면 첫 번째 모델 폴더를 사용합니다",
   "下载目录": "다운로드 폴더",
   "留空就用第一个模型目录": "비워 두면 첫 번째 모델 폴더 사용",
   "浏览…": "찾아보기…",
-  "必须是模型目录本身或它的子目录，否则下载会被拒绝。": "모델 폴더 자체 또는 그 하위 폴더여야 하며, 아니면 다운로드가 거부됩니다.",
   "已保存下载位置": "다운로드 위치를 저장했습니다",
   "删除文件": "파일 삭제",
   "将删除 {f} 以及同目录下同名的分片文件，模型库里的这条记录随后也会消失。": "{f} 및 같은 폴더의 분할 파일을 삭제합니다. 모델 라이브러리의 항목도 사라집니다.",
@@ -2653,10 +2517,10 @@ const EXTRA = {
     "这个容器里还没有来源插件": "No source plugins in this container yet",
     "加载来源失败": "Failed to load sources",
     "重试": "Retry",
-    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Sources are loaded, but there is no usable repository container, so the repository page stays hidden.",
     "全部下载": "Download all",
     "已提交 {n} 个文件": "Queued {n} files",
     "已提交 {n} 个文件，{m} 个失败": "Queued {n} files, {m} failed",
+    "个实例": "instances",
   },
   ru: {
     "模型插件": "Плагины моделей",
@@ -2667,10 +2531,10 @@ const EXTRA = {
     "这个容器里还没有来源插件": "В этом контейнере пока нет плагинов-источников",
     "加载来源失败": "Не удалось загрузить источники",
     "重试": "Повторить",
-    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Источники загружены, но подходящего контейнера репозитория нет, поэтому страница репозитория не показывается.",
     "全部下载": "Скачать все",
     "已提交 {n} 个文件": "Поставлено в очередь файлов: {n}",
     "已提交 {n} 个文件，{m} 个失败": "Поставлено в очередь файлов: {n}, с ошибкой: {m}",
+    "个实例": "экз.",
   },
   fr: {
     "模型插件": "Plugins de modèles",
@@ -2681,10 +2545,10 @@ const EXTRA = {
     "这个容器里还没有来源插件": "Aucun plugin source dans ce conteneur pour l’instant",
     "加载来源失败": "Échec du chargement des sources",
     "重试": "Réessayer",
-    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Les sources sont chargées, mais aucun conteneur de dépôt utilisable n’est présent : la page du dépôt reste masquée.",
     "全部下载": "Tout télécharger",
     "已提交 {n} 个文件": "{n} fichiers en file d’attente",
     "已提交 {n} 个文件，{m} 个失败": "{n} fichiers en file d’attente, {m} en échec",
+    "个实例": "instances",
   },
   de: {
     "模型插件": "Modell-Plugins",
@@ -2695,10 +2559,10 @@ const EXTRA = {
     "这个容器里还没有来源插件": "In diesem Container gibt es noch keine Quellen-Plugins",
     "加载来源失败": "Quellen konnten nicht geladen werden",
     "重试": "Erneut versuchen",
-    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Quellen sind geladen, aber es gibt keinen nutzbaren Repository-Container – die Repository-Seite bleibt verborgen.",
     "全部下载": "Alle herunterladen",
     "已提交 {n} 个文件": "{n} Dateien in die Warteschlange gestellt",
     "已提交 {n} 个文件，{m} 个失败": "{n} Dateien in die Warteschlange gestellt, {m} fehlgeschlagen",
+    "个实例": "Instanzen",
   },
   ja: {
     "模型插件": "モデルプラグイン",
@@ -2709,10 +2573,10 @@ const EXTRA = {
     "这个容器里还没有来源插件": "このコンテナにはソースプラグインがまだありません",
     "加载来源失败": "ソースの読み込みに失敗しました",
     "重试": "再試行",
-    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "ソースは読み込まれていますが、利用できるリポジトリコンテナがないため、リポジトリページは表示されません。",
     "全部下载": "すべてダウンロード",
     "已提交 {n} 个文件": "{n} 件のファイルを登録しました",
     "已提交 {n} 个文件，{m} 个失败": "{n} 件のファイルを登録しました（{m} 件失敗）",
+    "个实例": "件のインスタンス",
   },
   ko: {
     "模型插件": "모델 플러그인",
@@ -2723,13 +2587,145 @@ const EXTRA = {
     "这个容器里还没有来源插件": "이 컨테이너에는 아직 소스 플러그인이 없습니다",
     "加载来源失败": "소스를 불러오지 못했습니다",
     "重试": "다시 시도",
-    "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "소스는 로드되었지만 사용할 수 있는 저장소 컨테이너가 없어 저장소 페이지가 표시되지 않습니다.",
     "全部下载": "모두 다운로드",
     "已提交 {n} 个文件": "파일 {n}개를 등록했습니다",
     "已提交 {n} 个文件，{m} 个失败": "파일 {n}개를 등록했습니다 ({m}개 실패)",
+    "个实例": "개 인스턴스",
   },
 };
 Object.keys(EXTRA).forEach(lang => Object.assign(DICTS[lang], EXTRA[lang]));
+
+// 标题旁「?」的提示文案：说明性小字从界面挪到这里，只在悬停/聚焦时露出。
+// 写法与前两张表一致，key 是中文原句；中文不查表，直接用 key 本身。
+const TIPS = {
+  en: {
+    "必须是模型目录本身或它的子目录": "Must be the model directory itself or a subdirectory of one",
+    "只在这些目录里查找 llama-server": "llama-server is looked up in these directories only",
+    "点选即生效并写入配置，不用再点保存": "Clicking applies and saves right away, no extra save needed",
+    "留空表示不指定；上面点选哪一份才用哪一份，改这里要点保存": "Empty means no override; the runtime picked above is the one used. Saving is needed here.",
+    "只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0；改完需重启": "127.0.0.1 for this machine only, 0.0.0.0 for LAN access; restart to apply",
+    "接口与界面监听的端口，改完需重启": "Port for the API and this interface; restart to apply",
+    "0 表示不限；超限时先卸掉空闲的模型": "0 means no limit; idle models are unloaded first",
+    "越严格越不容易 OOM，代价是上下文或 GPU 层数更低": "Stricter means less OOM risk, at the cost of smaller context or fewer GPU layers",
+    "加载模型时才会启动运行时，卸载后自动结束": "The runtime starts when a model loads and exits once everything is unloaded",
+    "同一个模型可以同时加载多份，请求里把 model 填成实例 ID 就能指定其中一份": "A model can be loaded several times; pass an instance ID as model to pick one",
+    "同一个模型可以存多套，切到哪套就用哪套加载": "Each model can keep several sets; the selected one is used to load",
+    "同一个模型可以存多套，切换即用": "Several sets per model; switching takes effect at once",
+    "留空由系统挑一个空闲端口": "Leave it empty and a free port is picked",
+    "只影响这一份实例，不选则跟随全局默认": "Affects this instance only; empty follows the global default",
+    "含空格的参数请用引号包起来": "Quote any argument that contains spaces",
+    "不勾选则这组参数只作用于本次实例": "If unchecked, these settings apply to this instance only",
+    "连不上模型社区，本地模型不受影响": "Model hub unreachable; local models still work",
+    "来源已加载，但没有可用的仓库容器": "Sources loaded, but no usable repository container",
+    "读取运行时列表失败：": "Failed to read the runtime list: ",
+  },
+  ru: {
+    "必须是模型目录本身或它的子目录": "Должен быть самим каталогом моделей или его подкаталогом",
+    "只在这些目录里查找 llama-server": "llama-server ищется только в этих каталогах",
+    "点选即生效并写入配置，不用再点保存": "Выбор сразу применяется и сохраняется, отдельно сохранять не нужно",
+    "留空表示不指定；上面点选哪一份才用哪一份，改这里要点保存": "Пусто — без переопределения; используется выбранный выше. Здесь нужно сохранение.",
+    "只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0；改完需重启": "127.0.0.1 — только этот компьютер, 0.0.0.0 — доступ из локальной сети; нужен перезапуск",
+    "接口与界面监听的端口，改完需重启": "Порт API и этого интерфейса; нужен перезапуск",
+    "0 表示不限；超限时先卸掉空闲的模型": "0 — без ограничений; сначала выгружаются простаивающие модели",
+    "越严格越不容易 OOM，代价是上下文或 GPU 层数更低": "Строже — меньше риск OOM, но меньше контекст или слоёв на GPU",
+    "加载模型时才会启动运行时，卸载后自动结束": "Рантайм запускается при загрузке модели и завершается после полной выгрузки",
+    "同一个模型可以同时加载多份，请求里把 model 填成实例 ID 就能指定其中一份": "Модель можно загрузить несколько раз; укажите ID экземпляра в поле model",
+    "同一个模型可以存多套，切到哪套就用哪套加载": "Для модели можно хранить несколько наборов; загрузка идёт с выбранным",
+    "同一个模型可以存多套，切换即用": "Несколько наборов на модель; переключение действует сразу",
+    "留空由系统挑一个空闲端口": "Оставьте пустым — свободный порт выберется автоматически",
+    "只影响这一份实例，不选则跟随全局默认": "Только для этого экземпляра; пусто — глобальное значение",
+    "含空格的参数请用引号包起来": "Аргументы с пробелами заключайте в кавычки",
+    "不勾选则这组参数只作用于本次实例": "Без галочки эти параметры действуют только на этот экземпляр",
+    "连不上模型社区，本地模型不受影响": "Хаб недоступен; локальные модели работают",
+    "来源已加载，但没有可用的仓库容器": "Источники загружены, но контейнера репозитория нет",
+    "读取运行时列表失败：": "Не удалось получить список рантаймов: ",
+  },
+  fr: {
+    "必须是模型目录本身或它的子目录": "Doit être le dossier des modèles lui-même ou l’un de ses sous-dossiers",
+    "只在这些目录里查找 llama-server": "llama-server n’est cherché que dans ces dossiers",
+    "点选即生效并写入配置，不用再点保存": "Un clic applique et enregistre aussitôt, rien d’autre à sauvegarder",
+    "留空表示不指定；上面点选哪一份才用哪一份，改这里要点保存": "Vide : aucune surcharge ; c’est celui choisi ci-dessus qui sert. Ici il faut enregistrer.",
+    "只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0；改完需重启": "127.0.0.1 pour cette machine seule, 0.0.0.0 pour le réseau local ; redémarrage requis",
+    "接口与界面监听的端口，改完需重启": "Port de l’API et de cette interface ; redémarrage requis",
+    "0 表示不限；超限时先卸掉空闲的模型": "0 : pas de limite ; les modèles inactifs sont déchargés en premier",
+    "越严格越不容易 OOM，代价是上下文或 GPU 层数更低": "Plus strict : moins de risque d’OOM, mais contexte ou couches GPU réduits",
+    "加载模型时才会启动运行时，卸载后自动结束": "Le runtime démarre au chargement et s’arrête après le déchargement complet",
+    "同一个模型可以同时加载多份，请求里把 model 填成实例 ID 就能指定其中一份": "Un modèle peut être chargé plusieurs fois ; indiquez un ID d’instance dans model",
+    "同一个模型可以存多套，切到哪套就用哪套加载": "Plusieurs jeux par modèle ; celui sélectionné sert au chargement",
+    "同一个模型可以存多套，切换即用": "Plusieurs jeux par modèle ; le changement s’applique aussitôt",
+    "留空由系统挑一个空闲端口": "Laissez vide : un port libre sera choisi",
+    "只影响这一份实例，不选则跟随全局默认": "Concerne cette instance seulement ; vide : valeur globale",
+    "含空格的参数请用引号包起来": "Mettez entre guillemets tout argument contenant un espace",
+    "不勾选则这组参数只作用于本次实例": "Décoché : ces réglages ne valent que pour cette instance",
+    "连不上模型社区，本地模型不受影响": "Hub inaccessible ; les modèles locaux fonctionnent",
+    "来源已加载，但没有可用的仓库容器": "Sources chargées, mais aucun conteneur de dépôt utilisable",
+    "读取运行时列表失败：": "Échec de la lecture de la liste des runtimes : ",
+  },
+  de: {
+    "必须是模型目录本身或它的子目录": "Muss das Modellverzeichnis selbst oder ein Unterordner davon sein",
+    "只在这些目录里查找 llama-server": "llama-server wird nur in diesen Ordnern gesucht",
+    "点选即生效并写入配置，不用再点保存": "Ein Klick übernimmt und speichert sofort, kein extra Speichern nötig",
+    "留空表示不指定；上面点选哪一份才用哪一份，改这里要点保存": "Leer: keine Vorgabe; genutzt wird der oben gewählte. Hier ist Speichern nötig.",
+    "只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0；改完需重启": "127.0.0.1 nur dieser Rechner, 0.0.0.0 für das LAN; Neustart erforderlich",
+    "接口与界面监听的端口，改完需重启": "Port für API und diese Oberfläche; Neustart erforderlich",
+    "0 表示不限；超限时先卸掉空闲的模型": "0: kein Limit; zuerst werden ungenutzte Modelle entladen",
+    "越严格越不容易 OOM，代价是上下文或 GPU 层数更低": "Strenger: weniger OOM-Risiko, dafür kleinerer Kontext oder weniger GPU-Layer",
+    "加载模型时才会启动运行时，卸载后自动结束": "Die Runtime startet beim Laden und endet, wenn alles entladen ist",
+    "同一个模型可以同时加载多份，请求里把 model 填成实例 ID 就能指定其中一份": "Ein Modell lässt sich mehrfach laden; eine Instanz-ID in model wählt eine davon",
+    "同一个模型可以存多套，切到哪套就用哪套加载": "Mehrere Sätze pro Modell; geladen wird mit dem ausgewählten",
+    "同一个模型可以存多套，切换即用": "Mehrere Sätze pro Modell; Umschalten wirkt sofort",
+    "留空由系统挑一个空闲端口": "Leer lassen: ein freier Port wird gewählt",
+    "只影响这一份实例，不选则跟随全局默认": "Gilt nur für diese Instanz; leer: globale Vorgabe",
+    "含空格的参数请用引号包起来": "Argumente mit Leerzeichen in Anführungszeichen setzen",
+    "不勾选则这组参数只作用于本次实例": "Ohne Haken gelten diese Einstellungen nur für diese Instanz",
+    "连不上模型社区，本地模型不受影响": "Hub nicht erreichbar; lokale Modelle laufen weiter",
+    "来源已加载，但没有可用的仓库容器": "Quellen geladen, aber kein nutzbarer Repository-Container",
+    "读取运行时列表失败：": "Laufzeitliste konnte nicht gelesen werden: ",
+  },
+  ja: {
+    "必须是模型目录本身或它的子目录": "モデルディレクトリ本体か、そのサブディレクトリを指定してください",
+    "只在这些目录里查找 llama-server": "llama-server はこれらのディレクトリだけを検索します",
+    "点选即生效并写入配置，不用再点保存": "クリックで即適用・保存されます。保存操作は不要です",
+    "留空表示不指定；上面点选哪一份才用哪一份，改这里要点保存": "空欄なら指定なし。上で選んだものが使われます。ここは保存が必要です",
+    "只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0；改完需重启": "この端末だけなら 127.0.0.1、LAN 公開なら 0.0.0.0。変更後は再起動が必要です",
+    "接口与界面监听的端口，改完需重启": "API とこの画面が待ち受けるポート。変更後は再起動が必要です",
+    "0 表示不限；超限时先卸掉空闲的模型": "0 は無制限。超過時はアイドル中のモデルから解放します",
+    "越严格越不容易 OOM，代价是上下文或 GPU 层数更低": "厳しくするほど OOM しにくくなりますが、コンテキストや GPU レイヤーは減ります",
+    "加载模型时才会启动运行时，卸载后自动结束": "ランタイムはモデル読み込み時に起動し、すべて解放すると終了します",
+    "同一个模型可以同时加载多份，请求里把 model 填成实例 ID 就能指定其中一份": "同じモデルを複数読み込めます。model にインスタンス ID を入れて指定します",
+    "同一个模型可以存多套，切到哪套就用哪套加载": "1 つのモデルに複数のセットを保存でき、選択中のもので読み込みます",
+    "同一个模型可以存多套，切换即用": "1 つのモデルに複数セットを保存でき、切り替えは即反映されます",
+    "留空由系统挑一个空闲端口": "空欄なら空いているポートを自動で選びます",
+    "只影响这一份实例，不选则跟随全局默认": "このインスタンスだけに適用。未選択なら全体の既定に従います",
+    "含空格的参数请用引号包起来": "空白を含む引数は引用符で囲んでください",
+    "不勾选则这组参数只作用于本次实例": "チェックしない場合、この設定は今回のインスタンスだけに適用されます",
+    "连不上模型社区，本地模型不受影响": "モデルハブに接続できません。ローカルモデルは影響を受けません",
+    "来源已加载，但没有可用的仓库容器": "ソースは読み込まれましたが、利用できるリポジトリコンテナがありません",
+    "读取运行时列表失败：": "ランタイム一覧の取得に失敗しました：",
+  },
+  ko: {
+    "必须是模型目录本身或它的子目录": "모델 디렉터리 자체 또는 그 하위 디렉터리여야 합니다",
+    "只在这些目录里查找 llama-server": "이 디렉터리에서만 llama-server를 찾습니다",
+    "点选即生效并写入配置，不用再点保存": "클릭하면 바로 적용·저장됩니다. 따로 저장할 필요 없습니다",
+    "留空表示不指定；上面点选哪一份才用哪一份，改这里要点保存": "비우면 지정하지 않음. 위에서 고른 것이 사용됩니다. 여기서는 저장이 필요합니다",
+    "只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0；改完需重启": "이 컴퓨터만 쓰려면 127.0.0.1, LAN 공개는 0.0.0.0. 변경 후 재시작이 필요합니다",
+    "接口与界面监听的端口，改完需重启": "API와 이 화면이 수신하는 포트. 변경 후 재시작이 필요합니다",
+    "0 表示不限；超限时先卸掉空闲的模型": "0은 무제한. 초과 시 유휴 모델부터 해제합니다",
+    "越严格越不容易 OOM，代价是上下文或 GPU 层数更低": "엄격할수록 OOM 위험은 줄지만 컨텍스트나 GPU 레이어가 줄어듭니다",
+    "加载模型时才会启动运行时，卸载后自动结束": "런타임은 모델을 로드할 때 시작되고 모두 해제하면 종료됩니다",
+    "同一个模型可以同时加载多份，请求里把 model 填成实例 ID 就能指定其中一份": "같은 모델을 여러 번 로드할 수 있습니다. model에 인스턴스 ID를 넣어 지정합니다",
+    "同一个模型可以存多套，切到哪套就用哪套加载": "모델마다 여러 세트를 저장할 수 있고, 선택한 세트로 로드합니다",
+    "同一个模型可以存多套，切换即用": "모델마다 여러 세트 저장 가능, 전환은 즉시 적용됩니다",
+    "留空由系统挑一个空闲端口": "비우면 빈 포트를 자동으로 고릅니다",
+    "只影响这一份实例，不选则跟随全局默认": "이 인스턴스에만 적용. 비우면 전역 기본값을 따릅니다",
+    "含空格的参数请用引号包起来": "공백이 있는 인수는 따옴표로 감싸세요",
+    "不勾选则这组参数只作用于本次实例": "체크하지 않으면 이 설정은 이번 인스턴스에만 적용됩니다",
+    "连不上模型社区，本地模型不受影响": "모델 허브에 연결할 수 없습니다. 로컬 모델은 그대로 동작합니다",
+    "来源已加载，但没有可用的仓库容器": "소스는 로드되었지만 사용할 수 있는 저장소 컨테이너가 없습니다",
+    "读取运行时列表失败：": "런타임 목록을 읽지 못했습니다: ",
+  },
+};
+Object.keys(TIPS).forEach(lang => Object.assign(DICTS[lang], TIPS[lang]));
 
 // 有保存的选择先用；否则按系统时区挑；时区能取到但不在支持范围时用英文；
 // 连时区都取不到，才退到浏览器语言，仍认不出就用中文（默认）。
@@ -2773,6 +2769,12 @@ function applyI18n(root){
   scope.querySelectorAll("[data-i18n-html]").forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });
   scope.querySelectorAll("[data-i18n-title]").forEach(el => { el.title = t(el.dataset.i18nTitle); });
   scope.querySelectorAll("[data-i18n-ph]").forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+  // 问号提示的文案也走同一套字典：data-tip 里写的是中文 key，不是硬编码文案。
+  scope.querySelectorAll(".q[data-tip]").forEach(el => {
+    el.textContent = "?";
+    el.dataset.tip = t(el.dataset.tip);
+    el.setAttribute("aria-label", el.dataset.tip);
+  });
   const sel = document.querySelector("#c_lang");
   if (sel) sel.value = LANG;
   document.documentElement.lang = LANG;
@@ -2969,9 +2971,7 @@ function renderDash(){
   // 卡片 6：魔搭可达性——离线只影响仓库，本地一律可用
   const offline = !!st.hub_offline;
   setText("#sHub", !backendUp ? t("未知") : (offline ? t("离线") : t("在线")));
-  setText("#sHubSub", offline
-    ? t("连不上模型社区，本地模型与加载不受影响")
-    : t("模型仓库可用，本地功能不依赖网络"));
+  setText("#sHubSub", offline ? t("连不上模型社区，本地模型不受影响") : "");
 
   // 服务信息
   setText("#dVer", "v" + (st.version || "—") + (st.commit && st.commit !== "none" ? " · " + st.commit : ""));
@@ -3384,7 +3384,7 @@ async function refreshInstances(){
     const conc = instances.filter(i => i.state==="ready").reduce((a,i)=>a+(i.parallel||0),0);
     $("#sConc").textContent = conc || "0";
     $("#sLoaded").textContent = instances.filter(i=>i.state==="ready").length;
-    $("#instSub").textContent = instances.length ? (instances.length + " " + t("个实例，每 2 秒刷新")) : t("加载中的模型会在这里出现");
+    $("#instSub").textContent = instances.length ? (instances.length + " " + t("个实例")) : "";
     renderInstances();
     renderDash();
     syncModelPage();
@@ -3535,7 +3535,7 @@ function renderLoadForm(){
       libPaths(m).map(p => '<div class="hint mono" style="word-break:break-all">' + esc(p) + '</div>').join("") +
       '<div class="hint">' + esc(hwText) + ' · ' + esc(recText) + '</div>' +
 
-      '<div class="pgroup"><h4>' + t("参数预设") + '<span class="muted">' + t("同一个模型可以存多套，切换即用") + '</span></h4>' +
+      '<div class="pgroup"><h4>' + t("参数预设") + q("同一个模型可以存多套，切换即用") + '</h4>' +
         '<div class="param-pick">' + plabel("f_preset", "套用预设", "", "") +
           '<select id="f_preset" onchange="applyPreset(this.value)">' +
             '<option value=""' + (curPreset ? '' : ' selected') + '>' + t("默认（点加载时用的那套）") + '</option>' +
@@ -3549,15 +3549,13 @@ function renderLoadForm(){
 
       '<details class="pgroup adv"><summary>' + t("高级：端口与运行时") + '</summary>' +
         '<div class="grid2">' +
-        '<div class="field"><label>' + t("实例端口") + '</label><input id="f_port" type="number" placeholder="' + t("留空自动分配") + '"></div>' +
-        '<div class="param-pick"><label for="f_runtime"><span class="plabel">' + t("运行时") + '</span>' +
-          '<span class="phint">' + t("只影响这一份实例") + '</span></label>' +
+        '<div class="field"><label>' + t("实例端口") + q("留空由系统挑一个空闲端口") + '</label><input id="f_port" type="number" placeholder="' + t("留空自动分配") + '"></div>' +
+        '<div class="param-pick"><label for="f_runtime"><span class="plabel">' + t("运行时") + q("只影响这一份实例，不选则跟随全局默认", true) + '</span></label>' +
           '<select id="f_runtime">' + runtimeOptions() + '</select></div>' +
         '</div>' +
-        '<div class="hint">' + t("端口是这一个实例的监听端口，留空就由系统挑一个空闲的。运行时不选则跟随全局默认。") + '</div>' +
       '</details>' +
 
-      '<div class="pgroup"><h4>' + t("显存与批处理") + '<span class="muted">' + t("按部署环境自动给初始值") + '</span></h4>' +
+      '<div class="pgroup"><h4>' + t("显存与批处理") + '</h4>' +
         sliderRow("f_ctx", "总上下文长度", "-c",
           t("按并行数均分") + (m.ctx ? " · " + t("模型上限 {n}", {n: fmtNum(m.ctx)}) : ""),
           1024, ctxMax, 1024, pick("context", 8192), "int") +
@@ -3593,14 +3591,12 @@ function renderLoadForm(){
           '<input id="f_mmproj" type="text" value="' + esc(pick("mmproj", "")) + '" placeholder="' + t("留空表示纯文本模型") + '"></div>' +
       '</div>' +
 
-      '<div class="pgroup"><h4>' + t("扩展参数") + '</h4>' +
+      '<div class="pgroup"><h4>' + t("扩展参数") + q("含空格的参数请用引号包起来") + '</h4>' +
         '<textarea id="f_extra" rows="2" placeholder="--jinja --rope-scaling linear --rope-freq-scale 0.5">' + esc(pick("extra_args", "")) + '</textarea>' +
-        '<div class="hint">' + t("额外启动参数；含空格的参数请用引号包起来。") + '</div>' +
       '</div>' +
 
       '<label class="persist-row">' +
-        '<input type="checkbox" id="f_persist"> ' + t("覆盖这个模型的默认参数") +
-        '<span class="muted">　' + t("不勾选则这组参数只作用于本次实例") + '</span></label>' +
+        '<input type="checkbox" id="f_persist"> ' + t("覆盖这个模型的默认参数") + q("不勾选则这组参数只作用于本次实例") + '</label>' +
       '<div class="hint" id="estimate"></div>' +
     '</div>' +
     '<div class="modal-foot"><button class="ghost" onclick="closeModal()">' + t("取消") + '</button>' +
@@ -3907,7 +3903,7 @@ async function renderModelPage(path){
 
   const stateText = s => t({starting:"加载中",ready:"运行中",stopping:"卸载中",stopped:"已卸载",crashed:"异常退出"}[s] || s);
   const instTable = insts.length ? `
-    <div class="mdl-block"><h4>${t("运行中的实例")}<span class="muted">　${t("同一个模型可以同时加载多份，用实例 ID 区分")}</span></h4>
+    <div class="mdl-block"><h4>${t("运行中的实例")}${q("同一个模型可以同时加载多份，请求里把 model 填成实例 ID 就能指定其中一份")}</h4>
       <table class="preset-tbl"><thead><tr>
         <th>${t("实例")}</th><th>${t("状态")}</th><th class="mono">${t("端口")}</th>
         <th class="mono">${t("上下文 / 并行")}</th><th>${t("运行时")}</th><th style="width:160px">${t("操作")}</th></tr></thead><tbody>
@@ -3921,7 +3917,6 @@ async function renderModelPage(path){
               <button class="ghost sm" onclick="stopInst(dec('${enc(it.id || it.model)}')).then(()=>setTimeout(()=>renderModelPage(dec('${enc(path)}')),600))">${t("卸载")}</button></td>
         </tr>`).join("")}
       </tbody></table>
-      <div class="hint">${t("在请求里把 model 填成实例 ID，就能指定打到其中某一份。")}</div>
     </div>` : "";
 
   const rows = [];
@@ -3929,7 +3924,7 @@ async function renderModelPage(path){
   presetNames.forEach(n => { if(presets[n]) rows.push({name:n, p:presets[n], def:false}); });
   const kvTxt = p => [p.cache_type_k || "f16", p.cache_type_v || "f16"].filter((v,i,a)=>a.indexOf(v)===i).join(" / ");
   const presetHTML = `
-    <div class="mdl-block"><h4>${t("参数预设")}<span class="muted">　${t("同一个模型可以存多套，切到哪套就用哪套加载")}</span></h4>
+    <div class="mdl-block"><h4>${t("参数预设")}${q("同一个模型可以存多套，切到哪套就用哪套加载")}</h4>
       ${rows.length ? `<table class="preset-tbl"><thead><tr>
         <th>${t("名称")}</th><th class="mono">ctx</th><th class="mono">${t("批")}</th>
         <th class="mono">KV</th><th class="mono">${t("GPU 层")}</th><th style="width:170px">${t("操作")}</th></tr></thead><tbody>
@@ -3939,8 +3934,8 @@ async function renderModelPage(path){
           <td class="mono">${r.p.batch||0}/${r.p.ubatch||0}</td>
           <td class="mono">${esc(kvTxt(r.p))}</td>
           <td class="mono">${esc(r.p.gpu_layers ?? "auto")}</td>
-          <td><button class="ghost sm" onclick="loadWithPreset(dec('${enc(path)}'),'${r.def?"":esc(r.name).replace(/'/g,"&#39;")}')">${t("用它加载")}</button>
-              ${r.def?"":`<button class="ghost sm" onclick="delPresetAt(dec('${enc(path)}'),'${esc(r.name).replace(/'/g,"&#39;")}')">${t("删除")}</button>`}</td>
+          <td><button class="ghost sm" onclick="loadWithPreset(dec('${enc(path)}'), ${r.def ? "''" : `dec('${enc(r.name)}')`})">${t("用它加载")}</button>
+              ${r.def?"":`<button class="ghost sm" onclick="delPresetAt(dec('${enc(path)}'), dec('${enc(r.name)}'))">${t("删除")}</button>`}</td>
         </tr>`).join("")}
       </tbody></table>` : `<div class="empty">${t("还没有存过参数，点「加载」调好参数后另存为预设")}</div>`}
       <div class="hint">${t("推荐值：上下文 {c}、并行 {p}、批 {b}/{ub}", {c: fmtNum(rec.context||0), p: rec.parallel||1, b: rec.batch||0, ub: rec.ubatch||0})}</div>
@@ -4047,7 +4042,7 @@ function renderPlugins(){
   // 否则用户会以为插件没装上。
   const hasSource = pluginList.some(p => pluginKind(p) === "repo-source" && p.loaded);
   if(hasSource && !activeHubContainer()){
-    html += '<div class="hint">' + t("来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页") + '</div>';
+    html += '<div class="hint">' + t("来源已加载，但没有可用的仓库容器") + '</div>';
   }
   for(const g of PLUGIN_GROUPS){
     const rows = pluginList.filter(p => pluginKind(p) === g.kind);
@@ -4064,11 +4059,10 @@ function pluginRow(p){
   const hasCfg = p.fields && p.fields.length;
   return `<div class="plug-row">
     <div style="min-width:0">
-      <div class="plug-title">${esc(p.name || p.id)}
+      <div class="plug-title">${esc(p.name || p.id)}${p.description ? `<span class="q" tabindex="0" data-tip="${escAttr(p.description)}"></span>` : ""}
         <span class="pill ${st.c}">${st.txt}</span>
         ${p.version ? `<span class="plug-tag">v${esc(p.version)}</span>` : ""}
       </div>
-      ${p.description ? `<div class="plug-desc">${esc(p.description)}</div>` : ""}
       ${p.error ? `<div class="plug-desc" style="color:var(--err)">${esc(p.error)}</div>` : ""}
     </div>
     <div class="plug-act">
@@ -4136,9 +4130,10 @@ function openPluginCfg(id){
   if(!p || !p.fields || !p.fields.length) return;
   cfgPluginId = id;
   $("#plugPopTitle").textContent = p.name || p.id;
-  $("#plugPopBody").innerHTML = p.fields.map(f => {
+  $("#plugPopBody").innerHTML = p.fields.map((f, i) => {
     const cur = (p.config || {})[f.key] || "";
-    const fid = "cf_" + f.key;
+    // id 用下标而不是 key：key 是插件作者写的，带引号或空格就会把属性断开、选择器也失配。
+    const fid = "cf_i" + i;
     let ctrl;
     if(f.type === "bool"){
       ctrl = `<label class="tog"><input type="checkbox" id="${fid}"${cur === "true" ? " checked" : ""}><span>${t("启用")}</span></label>`;
@@ -4149,8 +4144,7 @@ function openPluginCfg(id){
       const type = f.type === "password" ? "password" : "text";
       ctrl = `<input id="${fid}" type="${type}" value="${escAttr(cur)}" placeholder="${escAttr(f.placeholder || "")}">`;
     }
-    return `<div class="field"><label>${esc(f.label)}${f.required ? " *" : ""}</label>${ctrl}
-      ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ""}</div>`;
+    return `<div class="field"><label>${esc(f.label)}${f.required ? " *" : ""}${f.hint ? `<span class="q" tabindex="0" data-tip="${escAttr(t(f.hint))}"></span>` : ""}</label>${ctrl}</div>`;
   }).join("") + `<div style="display:flex;gap:8px;margin-top:12px">
       <button onclick="savePluginCfg()">${t("保存")}</button>
       <button class="ghost" onclick="closePluginCfg()">${t("取消")}</button>
@@ -4167,8 +4161,8 @@ async function savePluginCfg(){
   const p = pluginList.find(x => x.id === cfgPluginId);
   if(!p) return;
   const body = {};
-  (p.fields || []).forEach(f => {
-    const el = $("#cf_" + f.key);
+  (p.fields || []).forEach((f, i) => {
+    const el = $("#cf_i" + i);
     if(!el) return;
     body[f.key] = f.type === "bool" ? (el.checked ? "true" : "false") : el.value;
   });
@@ -4187,7 +4181,12 @@ async function savePluginCfg(){
 async function loadDownloadDir(){
   const el = $("#set_dl_dir");
   if(!el) return;
-  try { const c = await fetchConfig(); el.value = c.download_dir || ""; } catch(e){}
+  try { const c = await fetchConfig(); el.value = c.download_dir || ""; }
+  catch(e){
+    // 读不到就别装成「没配置」：把状态写在框里，用户才知道是取值失败。
+    el.value = "";
+    el.placeholder = t("读取失败：") + e.message;
+  }
 }
 async function saveDownloadDir(){
   const el = $("#set_dl_dir");
@@ -4216,9 +4215,11 @@ async function loadRuntime(force){
   catch(e){ $("#rtBody").innerHTML = '<div class="empty">' + t("读取失败：") + esc(e.message) + '</div>'; return; }
   rtState.runtime_dirs = (cfg.runtime_dirs || []).slice();
   let rts = {runtimes:[], current:{}};
-  try { rts = await api("/api/runtimes" + (force ? "?refresh=1" : "")); } catch(e){}
+  // 列表拿不到时要说清是「失败了」而不是「一个都没有」，否则用户会去翻目录。
+  let rtsErr = "";
+  try { rts = await api("/api/runtimes" + (force ? "?refresh=1" : "")); } catch(e){ rtsErr = e.message || "error"; }
   try { await refreshInstances(); } catch(e){}   // 顶部状态卡要显示驻留实例数
-  keepScroll(() => renderRuntime(cfg, rts));
+  keepScroll(() => renderRuntime(cfg, rts, rtsErr));
   $("#rtBody").dataset.drawn = "1";
   if(force) toast(t("已重新检测运行时"), "ok");
 }
@@ -4240,7 +4241,7 @@ function joinListen(host, port){
   return { err: "", host, port: p, listen: (host.includes(":") ? "[" + host + "]" : host) + ":" + p };
 }
 
-function renderRuntime(cfg, rts){
+function renderRuntime(cfg, rts, rtsErr){
   const cur = rts.current || {};
   const list = rts.runtimes || [];
   rtState.current = cur;
@@ -4252,17 +4253,16 @@ function renderRuntime(cfg, rts){
     <div style="display:grid;gap:20px">
       <div id="rtNow"></div>
       <div class="field">
-        <label>${t("运行时搜索目录")}<span class="muted">　${t("在这些目录里找 llama-server，可添加多个")}</span></label>
+        <label>${t("运行时搜索目录")}${q("只在这些目录里查找 llama-server")}</label>
         <div class="dir-list" id="rt_dir_list"></div>
         <div class="dir-add">
           <input id="rt_dir_input" data-i18n-ph="例如 <运行时目录>" placeholder="例如 <运行时目录>" onkeydown="if(event.key==='Enter'){event.preventDefault();addRuntimeDir()}">
           <button onclick="addRuntimeDir()">${t("添加目录")}</button>
         </div>
-        <div class="hint">${t("只在这些目录里查找 llama-server。")}</div>
       </div>
 
       <div class="field">
-        <label>${t("使用的运行时")}<span class="muted">　${t("点选即生效并写入配置，不用再点保存")}</span></label>
+        <label>${t("使用的运行时")}${q("点选即生效并写入配置，不用再点保存")}</label>
         <div class="scroll small" style="border:1px solid var(--line);border-radius:10px;max-height:392px">
           <table><tbody>${ordered.length ? ordered.map(r=>`<tr class="${r.path===cur.path?"cur-row":""}">
             <td style="width:34px"><input type="radio" name="rt" style="width:auto" ${cur.path===r.path?"checked":""}
@@ -4271,31 +4271,29 @@ function renderRuntime(cfg, rts){
             <td class="mono">${esc(r.backend)}</td><td class="mono">${esc(r.version||"—")}</td>
             <td style="width:150px">${r.ok?`<span class="pill ok">${t("可用")}</span>`
               :'<span class="pill bad" title="'+esc(r.err||"")+'">'+esc(explainErr(r.err))+'</span>'}</td>
-          </tr>`).join("") : `<tr><td class="muted" style="padding:18px;text-align:center">${t("还没有找到 llama-server，先在上面添加搜索目录")}</td></tr>`}</tbody></table>
+          </tr>`).join("") : `<tr><td class="muted" style="padding:18px;text-align:center">${rtsErr
+            ? esc(t("读取运行时列表失败：") + rtsErr)
+            : t("还没有找到 llama-server，先在上面添加搜索目录")}</td></tr>`}</tbody></table>
         </div>
-        <details class="pgroup adv" style="margin-top:10px"><summary>${t("高级：手动指定运行时路径")}</summary>
+        <details class="pgroup adv" style="margin-top:10px"><summary>${t("高级：手动指定运行时路径")}${q("留空表示不指定；上面点选哪一份才用哪一份，改这里要点保存")}</summary>
           <input id="r_rt" data-i18n-ph="也可以直接指定运行时路径" placeholder="也可以直接指定运行时路径" value="${esc(cfg.llama_server||"")}">
-          <div class="hint">${t("留空表示不指定；下面列表里点选哪一份才用哪一份，程序不会自动替你选。改这里要点下面的保存。")}</div>
         </details>
       </div>
 
       <div class="grid2">
-        <div class="field"><label>${t("绑定地址")}<span class="muted">　${t("改完需重启")}</span></label>
+        <div class="field"><label>${t("绑定地址")}${q("只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0；改完需重启")}</label>
           <input id="r_host" value="${esc(lsHost)}" data-i18n-ph="127.0.0.1" placeholder="127.0.0.1">
-          <div class="hint">${t("只让本机访问填 127.0.0.1，要让局域网访问填 0.0.0.0。")}</div>
         </div>
-        <div class="field"><label>${t("端口")}</label>
+        <div class="field"><label>${t("端口")}${q("接口与界面监听的端口，改完需重启")}</label>
           <input id="r_port" type="number" min="1" max="65535" value="${esc(lsPort)}"></div>
-        <div class="field"><label>${t("同时驻留的模型数上限")}</label>
+        <div class="field"><label>${t("同时驻留的模型数上限")}${q("0 表示不限；超限时先卸掉空闲的模型")}</label>
           <input id="r_max" type="number" min="0" max="64" value="${cfg.max_instances}">
-          <div class="hint">${t("0 表示不限，同时驻留几个由显存决定；填正数才会按这个数限制，超限时先卸掉空闲的模型。")}</div>
         </div>
-        <div class="field"><label>${t("显存预留档位")}<span class="muted" id="r_capv" style="margin-left:8px">—</span></label>
+        <div class="field"><label>${t("显存预留档位")}${q("越严格越不容易 OOM，代价是上下文或 GPU 层数更低")}<span class="muted" id="r_capv" style="margin-left:8px">—</span></label>
           <input id="r_cap" type="range" min="0" max="4" step="1" value="1" style="width:100%">
           <div style="display:flex;justify-content:space-between;font-size:11px;opacity:.55;margin-top:-2px">
             <span>0%</span><span>10%</span><span>35%</span><span>40%</span><span>50%</span>
           </div>
-          <div class="hint">${t("档位越严越不容易 OOM，代价是上下文或 GPU 层数会更低。")}</div>
         </div>
         <div class="field"><label>${t("加载超时（秒）")}</label><input id="r_to" type="number" value="${cfg.load_timeout_sec}"></div>
       </div>
@@ -4352,12 +4350,10 @@ function renderRtNow(){
       ${cur.path ? (cur.ok?`<span class="pill ok">${t("可用")}</span>`:`<span class="pill bad">${t("不可用")}</span>`) : ""}
     </div>
     <div class="mono muted" style="font-size:11px;word-break:break-all">${esc(cur.path || "—")}</div>
-    ${cur.path ? "" : `<div class="hint">${t("在下面的列表里点选一份运行时；不点选就一直空着。")}</div>`}
     <div class="row">
-      <span>${live.length ? t("正在驻留 {n} 个模型", {n: live.length}) : t("当前没有 llama-server 进程在跑")}</span>
+      <span>${live.length ? t("正在驻留 {n} 个模型", {n: live.length}) : t("当前没有 llama-server 进程在跑")}${q("加载模型时才会启动运行时，卸载后自动结束")}</span>
       ${live.length ? `<button id="rtUnloadAll" class="ghost sm" onclick="unloadAll()">${t("全部卸载")}</button>` : ""}
     </div>
-    <div class="hint">${t("加载模型时才会启动运行时，卸载后自动结束。")}</div>
   </div>`;
 }
 
@@ -4701,7 +4697,7 @@ function applyHubSources(j){
 // 否则每 6 秒把正在看的内容重排一遍，输入框和滚动位置都会跳。
 function hubSigOf(j){
   const cs = (j.containers || []).map(c => [c.id, c.loaded ? 1 : 0, c.name || "", c.layout || "", c.error || ""].join(":"));
-  const ss = (j.sources || []).map(s => [s.id, s.loaded ? 1 : 0, s.container || "", s.error || ""].join(":"));
+  const ss = (j.sources || []).map(s => [s.id, s.loaded ? 1 : 0, s.container || "", s.name || "", s.error || ""].join(":"));
   return cs.join("|") + "#" + ss.join("|");
 }
 
@@ -4758,7 +4754,13 @@ function renderHubView(){
 async function pollHubSources(){
   try {
     const j = await api("/api/hub/sources");
-    if(hubSigOf(j) !== hubSig) applyHubSources(j);
+    if(hubSigOf(j) !== hubSig){
+      // 结构变了要重绘，但这一屏是用户正在看的：先把检索词、结果和选中项存成快照，
+      // 重绘后按快照放回去；来源自己出错或掉了就不还原，让失败态照常露出来。
+      const next = (j.sources || []).find(s => s.id === hubSourceId);
+      if(hubSourceId && $("#hubQuery") && next && next.loaded && !next.error) hubPanels.set(hubSourceId, hubSnapshot());
+      applyHubSources(j);
+    }
   } catch(e){}
 }
 
@@ -4832,7 +4834,11 @@ function resetHubPanel(){
 
 function restoreHubPanel(id){
   const st = hubPanels.get(id);
-  if(st) hubRestore(st); else resetHubPanel();
+  if(st){ hubRestore(st); return; }
+  // 没有快照：至少把已经敲进去、还没检索的词留住，别让一次心跳清掉用户正在输入的内容。
+  const keep = ($("#hubQuery") && $("#hubQuery").value || "").trim();
+  resetHubPanel();
+  if(keep && $("#hubQuery")) $("#hubQuery").value = keep;
 }
 
 // switchHub 切面板：先把当前面板存起来，再恢复目标面板。
@@ -5567,13 +5573,14 @@ async function refreshAll(){
   await refreshInstances();
   refreshJobs();
 }
+// 页头只留标题：副标题都是「这个页面能干什么」的空话，删掉。
 const PAGES = {
-  dash:    ["全局面板", "运行时状态与已加载实例"],
-  runtime: ["运行时", "llama-server 搜索、选择与启动参数"],
-  models:  ["本地模型", "模型搜索目录与本地 GGUF"],
-  model:   ["模型详情", "参数预设、上下文与加载状态"],
-  hub:     ["模型仓库", "从模型社区检索并下载"],
-  settings:["设置", "界面语言与偏好"]
+  dash:    ["全局面板", ""],
+  runtime: ["运行时", ""],
+  models:  ["本地模型", ""],
+  model:   ["模型详情", ""],
+  hub:     ["模型仓库", ""],
+  settings:["设置", ""]
 };
 // 页面上有未保存的编辑，切回来时不强制重载，只第一次进入时拉数据。
 const pageLoaded = { runtime:false, models:false, hub:false };
@@ -5595,6 +5602,7 @@ function go(page, opts){
   $("#pageHead").hidden = hubNoContainer;
   $("#pageTitle").textContent = page === "hub" ? hubContainerLabel(activeHubContainer()) : t(PAGES[page][0]);
   $("#pageSub").textContent = t(PAGES[page][1]);
+  $("#pageSub").hidden = !t(PAGES[page][1]);
   if(page === "model") renderModelPage(dec(arg));
   else { mdlPath = ""; mdlLive = ""; }   // 离开详情页就不再跟着轮询重绘
   // 进概览页顺手把模型规模刷新一遍：不点模型库也能看到总数和占用。

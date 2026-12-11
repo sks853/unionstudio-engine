@@ -462,8 +462,11 @@ func (s *Server) hubSourceInfo(id string) (hub.SourceInfo, bool) {
 
 // hasCap 判断插件是否声明了某个能力。
 func hasCap(caps []string, op string) bool {
+	// 与插件侧的 normalizeCap 对齐：大小写与首尾空白都不该影响「声明过没有」，
+	// 否则插件写 " Bulk" 会在自己那边放行、在平台这边被拒。
+	want := strings.ToLower(strings.TrimSpace(op))
 	for _, c := range caps {
-		if c == op {
+		if strings.ToLower(strings.TrimSpace(c)) == want {
 			return true
 		}
 	}
