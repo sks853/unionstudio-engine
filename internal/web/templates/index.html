@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UnionStudioEngine</title>
+<meta name="app-version" content="{{.Version}}">
+<title>{{.Title}}</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236d8cff'/%3E%3C/svg%3E">
 <style>
   :root{
@@ -694,7 +695,7 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // Windows 路径不能裸着塞进内联 onclick：字符串里的 \U \A \. 会被当成 JS 转义序列，
-// 反斜杠被吃掉，最后传成 "C:UsersAdministrator..." 这种坏路径。统一走 URI 编码。
+// 反斜杠被吃掉，最后传成 "<用户目录>..." 这种坏路径。统一走 URI 编码。
 const enc = s => encodeURIComponent(String(s ?? "")).replace(/'/g, "%27");
 const dec = s => { try { return decodeURIComponent(String(s ?? "")); } catch(e){ return String(s ?? ""); } };
 const fmtGB = b => !b ? "—" : (b/1073741824).toFixed(2) + " GB";
@@ -1004,7 +1005,7 @@ const EN = {
   "从魔搭检索并下载 GGUF": "Search ModelScope and download GGUF",
   "读取失败：": "Read failed: ",
   "在这些目录里找 llama-server，可添加多个": "Folders searched for llama-server; multiple allowed",
-  "例如 D:\\llama.cpp\\build\\bin": "e.g. D:\\llama.cpp\\build\\bin",
+  "例如 <运行时目录>": "e.g. <运行时目录>",
   "除这里添加的目录，还会检查 USE 自身所在目录和系统 PATH；每个目录向下找三层。": "Besides these, USE's own folder and the system PATH are checked; each folder is searched three levels deep.",
   "还没有找到 llama-server，先在上面添加搜索目录": "No llama-server found yet — add a search folder above",
   "也可以直接指定运行时路径": "Or point directly to a runtime",
@@ -1022,7 +1023,7 @@ const EN = {
   "正在保存并探测…": "Saving and scanning…",
   "目录已更新，正在探测模型": "Folders updated, scanning for models",
   "还没有添加目录，模型库为空": "No folders yet; the model library is empty",
-  "例如 E:\\models\\gguf": "e.g. E:\\models\\gguf",
+  "例如 <模型目录>": "e.g. <模型目录>",
   "模型目录已保存": "Model folders saved",
   "令牌已保存": "Token saved",
   "个本地模型": "local models",
@@ -1374,8 +1375,8 @@ const RU = {
   "也可以直接指定运行时路径": "Можно указать путь к среде выполнения напрямую",
   "仅 GGUF": "Только GGUF",
   "从左侧选择一个模型查看详情": "Выберите модель слева, чтобы увидеть подробности",
-  "例如 D:\\llama.cpp\\build\\bin": "например D:\\llama.cpp\\build\\bin",
-  "例如 E:\\models\\gguf": "например E:\\models\\gguf",
+  "例如 <运行时目录>": "например <运行时目录>",
+  "例如 <模型目录>": "например <模型目录>",
   "全选本页": "Выбрать всё на странице",
   "最近": "Недавние",
   "受限仓库才需要，留空只用公开接口": "Нужен только для закрытых репозиториев; пусто — только публичный API",
@@ -1605,8 +1606,8 @@ const FR = {
   "也可以直接指定运行时路径": "Vous pouvez aussi indiquer directement le runtime",
   "仅 GGUF": "GGUF uniquement",
   "从左侧选择一个模型查看详情": "Choisissez un modèle à gauche pour voir le détail",
-  "例如 D:\\llama.cpp\\build\\bin": "ex. D:\\llama.cpp\\build\\bin",
-  "例如 E:\\models\\gguf": "ex. E:\\models\\gguf",
+  "例如 <运行时目录>": "ex. <运行时目录>",
+  "例如 <模型目录>": "ex. <模型目录>",
   "全选本页": "Tout sélectionner sur la page",
   "最近": "Récents",
   "受限仓库才需要，留空只用公开接口": "Nécessaire seulement pour les dépôts privés ; laisser vide pour l’API publique",
@@ -1836,8 +1837,8 @@ const DE = {
   "也可以直接指定运行时路径": "Alternativ den Pfad zur Laufzeit direkt angeben",
   "仅 GGUF": "Nur GGUF",
   "从左侧选择一个模型查看详情": "Modell links auswählen für Details",
-  "例如 D:\\llama.cpp\\build\\bin": "z. B. D:\\llama.cpp\\build\\bin",
-  "例如 E:\\models\\gguf": "z. B. E:\\models\\gguf",
+  "例如 <运行时目录>": "z. B. <运行时目录>",
+  "例如 <模型目录>": "z. B. <模型目录>",
   "全选本页": "Alle auf dieser Seite",
   "最近": "Zuletzt",
   "受限仓库才需要，留空只用公开接口": "Nur für eingeschränkte Repos nötig, leer lassen für öffentliche API",
@@ -2067,8 +2068,8 @@ const JA = {
   "也可以直接指定运行时路径": "ランタイムのパスを直接指定することもできます",
   "仅 GGUF": "GGUF のみ",
   "从左侧选择一个模型查看详情": "左の一覧からモデルを選ぶと詳細が表示されます",
-  "例如 D:\\llama.cpp\\build\\bin": "例 D:\\llama.cpp\\build\\bin",
-  "例如 E:\\models\\gguf": "例 E:\\models\\gguf",
+  "例如 <运行时目录>": "例 <运行时目录>",
+  "例如 <模型目录>": "例 <模型目录>",
   "全选本页": "このページを全選択",
   "最近": "最近",
   "受限仓库才需要，留空只用公开接口": "限定リポジトリのみ必要。空欄なら公開 API のみ使用",
@@ -2298,8 +2299,8 @@ const KO = {
   "也可以直接指定运行时路径": "런타임 경로를 직접 지정할 수도 있습니다",
   "仅 GGUF": "GGUF만",
   "从左侧选择一个模型查看详情": "왼쪽에서 모델을 선택하면 상세 정보가 표시됩니다",
-  "例如 D:\\llama.cpp\\build\\bin": "예: D:\\llama.cpp\\build\\bin",
-  "例如 E:\\models\\gguf": "예: E:\\models\\gguf",
+  "例如 <运行时目录>": "예: <运行时目录>",
+  "例如 <模型目录>": "예: <模型目录>",
   "全选本页": "이 페이지 전체 선택",
   "最近": "최근",
   "受限仓库才需要，留空只用公开接口": "제한 저장소에만 필요하며, 비우면 공개 API만 사용",
@@ -3732,7 +3733,7 @@ function renderRuntime(cfg, rts){
         <label>${t("运行时搜索目录")}<span class="muted">　${t("在这些目录里找 llama-server，可添加多个")}</span></label>
         <div class="dir-list" id="rt_dir_list"></div>
         <div class="dir-add">
-          <input id="rt_dir_input" data-i18n-ph="例如 D:\\llama.cpp\\build\\bin" placeholder="例如 D:\\llama.cpp\\build\\bin" onkeydown="if(event.key==='Enter'){event.preventDefault();addRuntimeDir()}">
+          <input id="rt_dir_input" data-i18n-ph="例如 <运行时目录>" placeholder="例如 <运行时目录>" onkeydown="if(event.key==='Enter'){event.preventDefault();addRuntimeDir()}">
           <button onclick="addRuntimeDir()">${t("添加目录")}</button>
         </div>
         <div class="hint">${t("只在这些目录里查找 llama-server。")}</div>
@@ -4036,7 +4037,7 @@ function renderModelDirs(){
   $("#mdBody").innerHTML = `
     <div class="dir-list" id="md_list"></div>
     <div class="dir-add">
-      <input id="md_input" data-i18n-ph="例如 E:\\models\\gguf" placeholder="例如 E:\\models\\gguf" onkeydown="if(event.key==='Enter'){event.preventDefault();addModelDir()}"${dis}>
+      <input id="md_input" data-i18n-ph="例如 <模型目录>" placeholder="例如 <模型目录>" onkeydown="if(event.key==='Enter'){event.preventDefault();addModelDir()}"${dis}>
       <button onclick="addModelDir()"${dis}>${t("添加目录")}</button>
     </div>
     ${mdBusy ? `<div class="hint">${t("正在保存并探测…")}</div>` : ""}`;

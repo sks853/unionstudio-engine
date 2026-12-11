@@ -2,12 +2,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,12 +22,12 @@ import (
 	"unionstudio-engine/internal/hub"
 	"unionstudio-engine/internal/model"
 	"unionstudio-engine/internal/pathutil"
+	"unionstudio-engine/internal/web"
 )
 
 // Server 提供 REST 接口和内嵌的前端页面。
 type Server struct {
 	cfgPath string
-	web     fs.FS
 	version string
 	commit  string
 	builtAt string
@@ -54,13 +54,12 @@ type Server struct {
 	logos  map[string]string
 }
 
-// New 创建服务实例；web 是内嵌的前端资源，cfgPath 决定各类旁路文件的存放目录。
-func New(cfgPath string, cfg config.Config, mgr *engine.Manager, web fs.FS, version, commit, builtAt string) *Server {
+// New 创建服务实例；cfgPath 决定各类旁路文件的存放目录，页面由 internal/web 渲染。
+func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit, builtAt string) *Server {
 	cli := hub.New(cfg.ModelScopeToken)
 	mgr.SetCapacityLevel(engine.ParseLevel(cfg.CapacityLevel))
 	return &Server{
 		cfgPath: cfgPath,
-		web:     web,
 		version: version,
 		commit:  commit,
 		builtAt: builtAt,
@@ -175,14 +174,16 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	b, err := fs.ReadFile(s.web, "web/index.html")
-	if err != nil {
-		http.Error(w, "界面文件缺失", http.StatusInternalServerError)
+	// 先渲染到内存再写响应：模板出错时还能给出 500，而不是吐半页再补错误。
+	var buf bytes.Buffer
+	page := web.Page{Title: "UnionStudioEngine", Version: s.version}
+	if err := web.Render(&buf, "index.html", page); err != nil {
+		http.Error(w, "页面渲染失败", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(b)
+	_, _ = w.Write(buf.Bytes())
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {

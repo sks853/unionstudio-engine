@@ -89,8 +89,8 @@ func Detect(configured string, runtimeDirs []string) []Runtime {
 		if p == "" {
 			return
 		}
-		// 归一化后再去重：配置里手写的 C:\\Users\\... 和扫描出来的
-		// C:\Users\... 指向同一个文件，不归一就会在列表里出现两条一样的。
+		// 归一化后再去重：配置里手写的转义写法（双反斜杠）和扫描出来的
+		// 单反斜杠写法指向同一个文件，不归一就会在列表里出现两条一样的。
 		p = filepath.Clean(p)
 		key := pathutil.Key(p)
 		if seen[key] {

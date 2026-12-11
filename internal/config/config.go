@@ -177,7 +177,7 @@ func isCapacityLevel(s string) bool {
 // cleanModelDirs 比 cleanDirs 多做两件事，专门对付"目录互相重叠"：
 //
 //  1. 目录别名归到同一份：Windows 的 junction、符号链接、以及同一个目录的
-//     不同写法（D:\m、D:\m\、d:\M），解析成真实路径后只留一条；
+//     不同写法（大小写混排、末尾多一个分隔符），解析成真实路径后只留一条；
 //  2. 去掉被已收录目录包住的子目录：父目录本来就递归扫到底，子目录再配一遍，
 //     同一批文件会被扫两次，模型库里就出现两条同名记录，用户没法区分点哪个。
 //
@@ -284,7 +284,7 @@ func (c Config) Validate() error {
 	}
 	if c.DownloadDir != "" {
 		if !filepath.IsAbs(c.DownloadDir) {
-			return errors.New("下载位置要填绝对路径，例如 D:\\models；留空表示用第一个模型目录")
+			return errors.New("下载位置要填完整路径（从盘符或根目录开始）；留空表示用第一个模型目录")
 		}
 		// 下到模型目录外面 USE 扫不到，等于白下；保存时就拦下来，别等点下载才报错。
 		under := false
