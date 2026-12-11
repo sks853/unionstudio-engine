@@ -1,0 +1,18 @@
+# 构建产物
+bin/
+*.exe
+
+# 运行期数据（与 config.json 同目录，属本机状态，不入库）
+config.json
+runtime-cache.json
+params.json
+favorites.json
+recent.json
+
+# 下载中间文件
+*.part
+*.tmp
+
+# 编辑器
+.vscode/
+.idea/

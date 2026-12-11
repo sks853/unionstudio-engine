@@ -1,0 +1,302 @@
+// Package config 负责 USE 配置文件的读取、校验与原子写回，
+// 并把手改坏的字段收敛到能跑起来的默认值。
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"unionstudio-engine/internal/pathutil"
+)
+
+// Config 是 USE 的全部可配置项。运行时只读这份结构，改配置后立即生效。
+type Config struct {
+	Listen       string   `json:"listen"`
+	ModelDirs    []string `json:"model_dirs"`
+	RuntimeDirs  []string `json:"runtime_dirs"`
+	LlamaServer  string   `json:"llama_server"`
+	MaxInstances int      `json:"max_instances"`
+	// CapacityLevel 是显存预留档位，只有五个取值：none / loose / normal / cautious / strict，
+	// 分别预留可用显存的 0% / 10% / 35% / 40% / 50%。不是任意百分比。
+	CapacityLevel   string `json:"capacity_level"`
+	LoadTimeoutSec  int    `json:"load_timeout_sec"`
+	ModelScopeToken string `json:"modelscope_token"`
+	// DownloadDir 是模型下载的落盘位置。留空就用 ModelDirs 的第一个目录；
+	// 填了就必须落在某个模型目录之下，否则下载会被拒绝（配置写错不该把文件丢到别处）。
+	DownloadDir string `json:"download_dir"`
+}
+
+const (
+	DefaultListen = "127.0.0.1:8099"
+	// DefaultMaxInst = 0 表示不限：能同时驻留几个模型由显存决定，
+	// 不由程序拍一个数字。只有用户显式填了正数才按那个数限制。
+	DefaultMaxInst = 0
+	// DefaultLoadTimeout 是加载模型时的默认超时（秒）。
+	DefaultLoadTimeout = 240
+	// DefaultCapacity 是显存预留的出厂档位：宽松（10%）。
+	DefaultCapacity = "loose"
+)
+
+// capacityLevels 是唯一允许的五个档位。
+var capacityLevels = []string{"none", "loose", "normal", "cautious", "strict"}
+
+// Default 返回不绑定任何第三方软件的默认配置：模型目录、运行时目录都留空，
+// 由用户在自己的面板里添加，程序不去猜别的软件把文件放在哪。
+func Default() Config {
+	return Config{
+		Listen:         DefaultListen,
+		ModelDirs:      []string{},
+		RuntimeDirs:    []string{},
+		LlamaServer:    "",
+		MaxInstances:   DefaultMaxInst,
+		CapacityLevel:  DefaultCapacity,
+		LoadTimeoutSec: DefaultLoadTimeout,
+	}
+}
+
+// Load 读取配置文件；文件不存在时返回默认配置。
+func Load(path string) (Config, error) {
+	cfg := Default()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return cfg, nil
+		}
+		return cfg, err
+	}
+	// 容忍 UTF-8 BOM：记事本另存会带上。
+	b = []byte(strings.TrimPrefix(string(b), "\ufeff"))
+	if len(strings.TrimSpace(string(b))) == 0 {
+		return cfg, nil
+	}
+	var raw Config
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return cfg, err
+	}
+	if raw.Listen != "" {
+		cfg.Listen = raw.Listen
+	}
+	if len(raw.ModelDirs) > 0 {
+		cfg.ModelDirs = raw.ModelDirs
+	}
+	if len(raw.RuntimeDirs) > 0 {
+		cfg.RuntimeDirs = raw.RuntimeDirs
+	}
+	cfg.LlamaServer = raw.LlamaServer
+	cfg.ModelScopeToken = strings.TrimSpace(raw.ModelScopeToken)
+	cfg.DownloadDir = strings.TrimSpace(raw.DownloadDir)
+	if raw.MaxInstances > 0 {
+		cfg.MaxInstances = raw.MaxInstances
+	}
+	if raw.CapacityLevel != "" {
+		cfg.CapacityLevel = raw.CapacityLevel
+	}
+	if raw.LoadTimeoutSec > 0 {
+		cfg.LoadTimeoutSec = raw.LoadTimeoutSec
+	}
+	cfg.normalize()
+	return cfg, nil
+}
+
+// Save 原子写入配置，避免断电留下半个文件。
+func Save(path string, cfg Config) error {
+	cfg.normalize()
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// normalize 补齐非法或缺失的字段，避免运行期到处判空。
+func (c *Config) normalize() {
+	if strings.TrimSpace(c.Listen) == "" {
+		c.Listen = DefaultListen
+	}
+	// 手改坏的 listen 不该让程序起不来，直接退回默认值。
+	if _, _, err := c.ListenAddr(); err != nil {
+		c.Listen = DefaultListen
+	}
+	// 0 表示不限。负数按 0 处理；给个宽到没意义的上界只为拦住手滑写错的大数。
+	if c.MaxInstances < 0 {
+		c.MaxInstances = 0
+	}
+	if c.MaxInstances > 64 {
+		c.MaxInstances = 64
+	}
+	// 0 表示没配，用默认值；填了正数就按 Save 的校验下限抬到 10 秒，
+	// 免得手写文件能存进一个接口拒绝接受的值。
+	if c.LoadTimeoutSec <= 0 {
+		c.LoadTimeoutSec = DefaultLoadTimeout
+	}
+	if c.LoadTimeoutSec < 10 {
+		c.LoadTimeoutSec = 10
+	}
+	if c.LoadTimeoutSec > 3600 {
+		c.LoadTimeoutSec = 3600
+	}
+	// 档位只认这五个；手改坏的值退回默认，不让运行期拿到一个没有含义的字符串。
+	c.CapacityLevel = strings.ToLower(strings.TrimSpace(c.CapacityLevel))
+	if !isCapacityLevel(c.CapacityLevel) {
+		c.CapacityLevel = DefaultCapacity
+	}
+	c.LlamaServer = strings.TrimSpace(c.LlamaServer)
+	// 下载位置留空表示跟随第一个模型目录；填了就把相对写法归一成绝对路径。
+	if c.DownloadDir != "" {
+		if abs, err := filepath.Abs(c.DownloadDir); err == nil {
+			c.DownloadDir = abs
+		} else {
+			c.DownloadDir = filepath.Clean(c.DownloadDir)
+		}
+	}
+	c.ModelDirs = cleanModelDirs(c.ModelDirs)
+	c.RuntimeDirs = cleanDirs(c.RuntimeDirs)
+}
+
+// isCapacityLevel 判断档位字符串是否属于那五个合法取值。
+func isCapacityLevel(s string) bool {
+	for _, v := range capacityLevels {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanModelDirs 比 cleanDirs 多做两件事，专门对付"目录互相重叠"：
+//
+//  1. 目录别名归到同一份：Windows 的 junction、符号链接、以及同一个目录的
+//     不同写法（D:\m、D:\m\、d:\M），解析成真实路径后只留一条；
+//  2. 去掉被已收录目录包住的子目录：父目录本来就递归扫到底，子目录再配一遍，
+//     同一批文件会被扫两次，模型库里就出现两条同名记录，用户没法区分点哪个。
+//
+// 顺序保持用户填写的先后；解析失败的路径按归一化后的绝对路径处理，不让一个
+// 坏路径把整份配置带崩。
+func cleanModelDirs(in []string) []string {
+	type item struct{ disp, key string }
+	var items []item
+	for _, d := range in {
+		t := strings.TrimSpace(d)
+		if t == "" {
+			continue
+		}
+		abs, err := filepath.Abs(t)
+		if err != nil {
+			abs = filepath.Clean(t)
+		}
+		key := abs
+		if real, err := filepath.EvalSymlinks(abs); err == nil {
+			key = real
+		}
+		items = append(items, item{disp: abs, key: key})
+	}
+
+	seen := map[string]bool{}
+	uniq := make([]item, 0, len(items))
+	for _, it := range items {
+		k := pathutil.Key(it.key)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		uniq = append(uniq, it)
+	}
+
+	out := make([]string, 0, len(uniq))
+	for i, it := range uniq {
+		covered := false
+		for j, other := range uniq {
+			if i != j && pathutil.IsStrictlyUnder(it.key, other.key) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, it.disp)
+		}
+	}
+	return out
+}
+
+// cleanDirs 去掉空白项和重复项，保持用户填写的顺序。
+func cleanDirs(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for _, d := range in {
+		t := strings.TrimSpace(d)
+		if t == "" {
+			continue
+		}
+		key := pathutil.Key(t)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		// 存归一化后的路径：手写的多余分隔符不至于一路带到界面和子进程参数里。
+		out = append(out, filepath.Clean(t))
+	}
+	return out
+}
+
+// ListenAddr 把 listen 拆成 host/port，并校验端口范围。
+func (c Config) ListenAddr() (string, int, error) {
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(c.Listen))
+	if err != nil {
+		return "", 0, fmt.Errorf("监听地址格式不对，应该是 host:port，例如 127.0.0.1:8099")
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, errors.New("端口必须在 1..65535 之间")
+	}
+	if host == "" {
+		host = "0.0.0.0"
+	}
+	return host, port, nil
+}
+
+// Validate 校验即将保存的配置。
+func (c Config) Validate() error {
+	if strings.TrimSpace(c.Listen) == "" {
+		return errors.New("监听地址不能为空")
+	}
+	if _, _, err := c.ListenAddr(); err != nil {
+		return err
+	}
+	if c.MaxInstances < 0 || c.MaxInstances > 64 {
+		return errors.New("同时驻留的模型数上限请填 0..64，0 表示不限（只受显存约束）")
+	}
+	if c.LoadTimeoutSec < 10 || c.LoadTimeoutSec > 3600 {
+		return errors.New("加载超时必须在 10..3600 秒之间")
+	}
+	if c.CapacityLevel != "" && !isCapacityLevel(strings.ToLower(strings.TrimSpace(c.CapacityLevel))) {
+		return errors.New("显存预留档位只能是 none（0%）/ loose（10%）/ normal（35%）/ cautious（40%）/ strict（50%）")
+	}
+	if c.DownloadDir != "" {
+		if !filepath.IsAbs(c.DownloadDir) {
+			return errors.New("下载位置要填绝对路径，例如 D:\\models；留空表示用第一个模型目录")
+		}
+		// 下到模型目录外面 USE 扫不到，等于白下；保存时就拦下来，别等点下载才报错。
+		under := false
+		for _, d := range c.ModelDirs {
+			if pathutil.IsUnder(c.DownloadDir, d) {
+				under = true
+				break
+			}
+		}
+		if !under {
+			return errors.New("下载位置要放在模型目录里：填模型目录本身或它的子目录")
+		}
+	}
+	return nil
+}
