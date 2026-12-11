@@ -79,6 +79,19 @@
   .nav .ico{width:16px;text-align:center;font-size:13px;opacity:.8}
   .nav button.active .ico{opacity:1;color:var(--accent)}
   .side-foot{margin-top:auto;display:grid;gap:8px;padding:12px 8px 0;border-top:1px solid var(--line)}
+  /* 下载任务：左下角一个入口，点开是浮层。任务列表不再占仓库页的地方。 */
+  .dl-btn{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;
+          height:32px;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;
+          color:var(--text);font-size:12px}
+  .dl-badge{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;padding:0 4px;border-radius:9px;
+            background:var(--accent);color:#fff;font:600 10px/16px var(--mono);text-align:center}
+  .dl-pop{position:fixed;left:12px;bottom:108px;width:400px;max-height:62vh;z-index:60;
+          display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line2);
+          border-radius:var(--r);box-shadow:0 18px 44px rgba(0,0,0,.55)}
+  .dl-pop[hidden]{display:none}
+  .dl-pop-head{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
+  .dl-pop-head h3{margin:0;font-size:13px;font-weight:650}
+  .dl-pop-body{overflow:auto;padding:10px 12px;max-height:calc(62vh - 44px)}
   .status-card{display:grid;gap:6px;justify-items:start}
   .status-card .pill{justify-content:flex-start;font-size:11px;padding:4px 9px;max-width:100%}
   .status-card .pill > span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -348,7 +361,6 @@
     .status-card #listenLine{display:none}
     .hub{grid-template-columns:1fr;height:auto}
     .hub-list{border-right:0;border-bottom:1px solid var(--line);max-height:52vh}
-    .hub-extra{grid-template-columns:1fr}
   }
 
   /* ---- 检索：左列表 + 右详情 ---- */
@@ -428,8 +440,7 @@
   .md p.badges img{margin:0 6px 0 0}
   .md hr{border:0;border-top:1px solid var(--line);margin:16px 0}
 
-  /* 令牌 + 下载任务：并排，别在详情下面拉一长条 */
-  .hub-extra{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);border-top:1px solid var(--line)}
+  /* 仓库页下方的信息条：并排 */
   .mini{padding:12px 18px 14px;min-width:0}
   .mini + .mini{border-left:1px solid var(--line)}
   .mini-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-bottom:9px}
@@ -458,13 +469,27 @@
       <button data-page="settings" onclick="go('settings')"><span class="ico">⚑</span><span data-i18n="设置">设置</span></button>
     </nav>
     <div class="side-foot">
+      <button class="dl-btn" id="dlBtn" onclick="toggleDlPop()" title="下载任务">
+        <span>⇩</span><span data-i18n="下载任务">下载任务</span>
+        <span class="dl-badge" id="dlBadge" hidden>0</span>
+      </button>
       <div class="status-card">
         <span class="pill" id="connPill"><span class="dot" id="connDot"></span><span id="connText" data-i18n="连接中…">连接中…</span></span>
-        <span class="pill" id="rtPill"><span class="dot"></span><span id="rtText" data-i18n="运行时检测中…">运行时检测中…</span></span>
         <span class="muted mono" style="font-size:10.5px;text-align:center;word-break:break-all" id="listenLine">127.0.0.1:8099</span>
       </div>
     </div>
   </aside>
+
+  <!-- 下载任务浮层：左下角按钮开关，任务在任何页面都能看到，不占仓库页的版面。 -->
+  <div class="dl-pop" id="dlPop" hidden>
+    <div class="dl-pop-head">
+      <h3 data-i18n="下载任务">下载任务</h3>
+      <span style="flex:1"></span>
+      <button class="ghost sm" onclick="cleanJobs()" data-i18n="清理已完成">清理已完成</button>
+      <button class="ghost sm" onclick="toggleDlPop(false)" title="关闭">✕</button>
+    </div>
+    <div class="dl-pop-body" id="jobsWrap"><div class="empty" data-i18n="暂无下载任务">暂无下载任务</div></div>
+  </div>
 
   <div class="workspace">
     <header class="top">
@@ -611,13 +636,6 @@
       <div class="hub-detail" id="hubDetail">
         <div class="empty" data-i18n="从左侧选择一个模型查看详情">从左侧选择一个模型查看详情</div>
       </div>
-    </div>
-    <div class="hub-extra">
-      <section class="mini">
-        <div class="mini-head"><h3 data-i18n="下载任务">下载任务</h3>
-          <div class="right"><button class="ghost sm" onclick="cleanJobs()" data-i18n="清理已完成">清理已完成</button></div></div>
-        <div id="jobsWrap"><div class="empty" data-i18n="暂无下载任务">暂无下载任务</div></div>
-      </section>
     </div>
   </section>
   </section>
@@ -934,7 +952,6 @@ const EN = {
   "连接中断": "Disconnected",
   "与 USE 后端的连接正常": "Connected to the USE backend",
   "无法连接 USE 后端，正在重试": "Cannot reach the USE backend, retrying",
-  "运行时检测中…": "Detecting runtime…",
   "本地模型": "Local models",
   "已加载实例": "Loaded instances",
   "并发上限": "Concurrency cap",
@@ -958,9 +975,7 @@ const EN = {
   "搜索": "Search",
   "输入关键词检索模型": "Type a keyword to search ModelScope",
   "从左侧选择一个模型查看详情": "Pick a model on the left to see details",
-  "访问令牌": "Access token",
   "受限仓库才需要，留空只用公开接口": "Only for gated repos; leave empty for the public API",
-  "ModelScope 令牌": "ModelScope token",
   "下载任务": "Downloads",
   "清理已完成": "Clear finished",
   "暂无下载任务": "No download tasks",
@@ -1085,7 +1100,6 @@ const EN = {
   "还没有添加目录，模型库为空": "No folders yet; the model library is empty",
   "例如 <模型目录>": "e.g. <模型目录>",
   "模型目录已保存": "Model folders saved",
-  "令牌已保存": "Token saved",
   "个本地模型": "local models",
   "扫描失败：": "Scan failed: ",
   "没有匹配的模型": "No matching models",
@@ -1424,7 +1438,6 @@ const RU = {
   "已连接": "Подключено",
   "连接中断": "Соединение потеряно",
   "连接中…": "Подключение…",
-  "运行时检测中…": "Поиск среды…",
   "已加载": "Загружено",
   "未加载": "Не загружено",
   "加载中": "Загрузка",
@@ -1441,7 +1454,6 @@ const RU = {
   "端口需在 1..65535 之间": "Порт должен быть от 1 до 65535",
   "运行时配置已保存": "Настройки среды сохранены",
   "模型目录已保存": "Папки моделей сохранены",
-  "令牌已保存": "Токен сохранён",
   "正在保存并探测…": "Сохранение и поиск…",
   "检索中…": "Поиск…",
   "请输入关键词": "Введите ключевое слово",
@@ -1450,7 +1462,6 @@ const RU = {
   "保存失败": "Не удалось сохранить",
   "保存成功": "Сохранено",
   "导出配置": "Экспорт конфигурации",
-  "访问令牌": "Токен доступа",
   "下载任务": "Загрузки",
   "暂无下载任务": "Задач загрузки нет",
   "从模型社区检索并下载 GGUF": "Поиск и загрузка GGUF с ModelScope",
@@ -1458,7 +1469,6 @@ const RU = {
   "llama-server 的位置、选择与启动参数": "Расположение, выбор и параметры запуска llama-server",
   "扫描 GGUF 的位置，可添加多个": "Папки с GGUF, можно несколько",
   "模型搜索目录": "Папки поиска моделей",
-  "ModelScope 令牌": "Токен ModelScope",
   "也可以直接指定运行时路径": "Можно указать путь к среде выполнения напрямую",
   "仅 GGUF": "Только GGUF",
   "从左侧选择一个模型查看详情": "Выберите модель слева, чтобы увидеть подробности",
@@ -1682,7 +1692,6 @@ const FR = {
   "已连接": "Connecté",
   "连接中断": "Déconnecté",
   "连接中…": "Connexion…",
-  "运行时检测中…": "Détection du runtime…",
   "已加载": "Chargé",
   "未加载": "Non chargé",
   "加载中": "Chargement",
@@ -1699,7 +1708,6 @@ const FR = {
   "端口需在 1..65535 之间": "Le port doit être entre 1 et 65535",
   "运行时配置已保存": "Réglages du runtime enregistrés",
   "模型目录已保存": "Dossiers de modèles enregistrés",
-  "令牌已保存": "Jeton enregistré",
   "正在保存并探测…": "Enregistrement et détection…",
   "检索中…": "Recherche…",
   "请输入关键词": "Saisissez un mot-clé",
@@ -1708,7 +1716,6 @@ const FR = {
   "保存失败": "Échec de l’enregistrement",
   "保存成功": "Enregistré",
   "导出配置": "Exporter la configuration",
-  "访问令牌": "Jeton d’accès",
   "下载任务": "Téléchargements",
   "暂无下载任务": "Aucun téléchargement",
   "从模型社区检索并下载 GGUF": "Rechercher et télécharger des GGUF depuis ModelScope",
@@ -1716,7 +1723,6 @@ const FR = {
   "llama-server 的位置、选择与启动参数": "Emplacement, choix et options de lancement de llama-server",
   "扫描 GGUF 的位置，可添加多个": "Dossiers scannés pour les GGUF, plusieurs possibles",
   "模型搜索目录": "Dossiers de modèles",
-  "ModelScope 令牌": "Jeton ModelScope",
   "也可以直接指定运行时路径": "Vous pouvez aussi indiquer directement le runtime",
   "仅 GGUF": "GGUF uniquement",
   "从左侧选择一个模型查看详情": "Choisissez un modèle à gauche pour voir le détail",
@@ -1940,7 +1946,6 @@ const DE = {
   "已连接": "Verbunden",
   "连接中断": "Verbindung getrennt",
   "连接中…": "Verbinden…",
-  "运行时检测中…": "Laufzeit wird gesucht…",
   "已加载": "Geladen",
   "未加载": "Nicht geladen",
   "加载中": "Wird geladen",
@@ -1957,7 +1962,6 @@ const DE = {
   "端口需在 1..65535 之间": "Port muss zwischen 1 und 65535 liegen",
   "运行时配置已保存": "Laufzeiteinstellungen gespeichert",
   "模型目录已保存": "Modellordner gespeichert",
-  "令牌已保存": "Token gespeichert",
   "正在保存并探测…": "Speichern und suchen…",
   "检索中…": "Suche…",
   "请输入关键词": "Suchbegriff eingeben",
@@ -1966,7 +1970,6 @@ const DE = {
   "保存失败": "Speichern fehlgeschlagen",
   "保存成功": "Gespeichert",
   "导出配置": "Konfiguration exportieren",
-  "访问令牌": "Zugriffstoken",
   "下载任务": "Downloads",
   "暂无下载任务": "Keine Downloads",
   "从模型社区检索并下载 GGUF": "GGUF auf ModelScope suchen und laden",
@@ -1974,7 +1977,6 @@ const DE = {
   "llama-server 的位置、选择与启动参数": "Ort, Auswahl und Startoptionen von llama-server",
   "扫描 GGUF 的位置，可添加多个": "Ordner mit GGUF, mehrere möglich",
   "模型搜索目录": "Modell-Suchordner",
-  "ModelScope 令牌": "ModelScope-Token",
   "也可以直接指定运行时路径": "Alternativ den Pfad zur Laufzeit direkt angeben",
   "仅 GGUF": "Nur GGUF",
   "从左侧选择一个模型查看详情": "Modell links auswählen für Details",
@@ -2198,7 +2200,6 @@ const JA = {
   "已连接": "接続済み",
   "连接中断": "接続が切れました",
   "连接中…": "接続中…",
-  "运行时检测中…": "ランタイムを検出中…",
   "已加载": "読み込み済み",
   "未加载": "未読み込み",
   "加载中": "読み込み中",
@@ -2215,7 +2216,6 @@ const JA = {
   "端口需在 1..65535 之间": "ポートは 1〜65535 の範囲で指定してください",
   "运行时配置已保存": "ランタイム設定を保存しました",
   "模型目录已保存": "モデルフォルダーを保存しました",
-  "令牌已保存": "トークンを保存しました",
   "正在保存并探测…": "保存して検出中…",
   "检索中…": "検索中…",
   "请输入关键词": "キーワードを入力してください",
@@ -2224,7 +2224,6 @@ const JA = {
   "保存失败": "保存に失敗",
   "保存成功": "保存しました",
   "导出配置": "構成をエクスポート",
-  "访问令牌": "アクセストークン",
   "下载任务": "ダウンロード",
   "暂无下载任务": "ダウンロードはありません",
   "从模型社区检索并下载 GGUF": "ModelScope で GGUF を検索してダウンロード",
@@ -2232,7 +2231,6 @@ const JA = {
   "llama-server 的位置、选择与启动参数": "llama-server の場所・選択・起動オプション",
   "扫描 GGUF 的位置，可添加多个": "GGUF を探すフォルダー（複数可）",
   "模型搜索目录": "モデル検索フォルダー",
-  "ModelScope 令牌": "ModelScope トークン",
   "也可以直接指定运行时路径": "ランタイムのパスを直接指定することもできます",
   "仅 GGUF": "GGUF のみ",
   "从左侧选择一个模型查看详情": "左の一覧からモデルを選ぶと詳細が表示されます",
@@ -2456,7 +2454,6 @@ const KO = {
   "已连接": "연결됨",
   "连接中断": "연결 끊김",
   "连接中…": "연결 중…",
-  "运行时检测中…": "런타임 찾는 중…",
   "已加载": "로드됨",
   "未加载": "로드 안 됨",
   "加载中": "로드 중",
@@ -2473,7 +2470,6 @@ const KO = {
   "端口需在 1..65535 之间": "포트는 1~65535 범위여야 합니다",
   "运行时配置已保存": "런타임 설정 저장됨",
   "模型目录已保存": "모델 폴더 저장됨",
-  "令牌已保存": "토큰 저장됨",
   "正在保存并探测…": "저장하고 찾는 중…",
   "检索中…": "검색 중…",
   "请输入关键词": "키워드를 입력하세요",
@@ -2482,7 +2478,6 @@ const KO = {
   "保存失败": "저장 실패",
   "保存成功": "저장됨",
   "导出配置": "구성 내보내기",
-  "访问令牌": "액세스 토큰",
   "下载任务": "다운로드",
   "暂无下载任务": "다운로드 작업 없음",
   "从模型社区检索并下载 GGUF": "ModelScope에서 GGUF 검색 및 다운로드",
@@ -2490,7 +2485,6 @@ const KO = {
   "llama-server 的位置、选择与启动参数": "llama-server 위치, 선택 및 실행 옵션",
   "扫描 GGUF 的位置，可添加多个": "GGUF를 찾을 폴더, 여러 개 가능",
   "模型搜索目录": "모델 검색 폴더",
-  "ModelScope 令牌": "ModelScope 토큰",
   "也可以直接指定运行时路径": "런타임 경로를 직접 지정할 수도 있습니다",
   "仅 GGUF": "GGUF만",
   "从左侧选择一个模型查看详情": "왼쪽에서 모델을 선택하면 상세 정보가 표시됩니다",
@@ -2696,12 +2690,6 @@ function setConn(ok){
       if (a) a.textContent = "—";
       const b = document.querySelector("#sConc");
       if (b) b.textContent = "—";
-      // 运行时药丸同理：后端都没了，「运行中 2」只会误导。
-      const rp = document.querySelector("#rtPill");
-      if (rp) {
-        rp.className = "pill bad";
-        rp.innerHTML = '<span class="dot err"></span><span>' + t("状态未知") + '</span>';
-      }
     }
     try { renderInstances(); } catch(e){}
     try { renderModels(); } catch(e){}
@@ -2776,13 +2764,6 @@ async function refreshStatus(){
     $("#sBackend").textContent = rt.backend || "—";
     $("#sRtVer").textContent = rt.version ? ("llama.cpp " + rt.version + " · " + (running ? t("运行中") : nStart ? t("加载中") : t("未加载模型")))
       : (rt.ok ? t("已就绪") : t("未配置"));
-    // 没加载任何模型时不能亮绿灯，否则看着像“运行时已经跑起来了”。
-    const pill = $("#rtPill");
-    pill.className = "pill " + (rt.ok ? (running || nStart ? "ok" : "") : "bad");
-    pill.title = rt.ok ? (t("已选中的运行时：") + "\n" + (rt.path||"") + "\n" + t("仅表示默认用哪个，加载模型时才会启动进程")) : t("没有可用的 llama-server");
-    pill.innerHTML = '<span class="dot ' + (rt.ok ? (running || nStart ? (running ? "ok" : "warn") : "") : "err") + '"></span><span>' +
-      (rt.ok ? (rt.backend + (rt.version ? " " + rt.version : "") + " · " + (running ? t("运行中") + " " + nReady : nStart ? t("加载中") + " " + nStart : t("空闲")))
-             : t("未找到 llama-server")) + '</span>';
     renderDash();
   } catch(e) { console.warn(e); }
 }
@@ -4296,7 +4277,7 @@ const CFG_FIELD_LABEL = {
   max_instances: "同时驻留的模型数上限",
   capacity_level: "显存预留档位",
   load_timeout_sec: "加载超时",
-  modelscope_token: "模型仓库令牌"
+  modelscope_token: "旧版仓库令牌（已迁移到插件）"
 };
 
 function showImportPreview(name, text, j){
@@ -5132,6 +5113,7 @@ function watchJobDone(){
   if($("#page-models.active")) loadLibrary(true);
 }
 function renderJobs(){ keepScroll(() => {
+  updateDlBadge();
   if(!jobs.length){ $("#jobsWrap").innerHTML = '<div class="empty">' + t("暂无下载任务") + '</div>'; return; }
   $("#jobsWrap").innerHTML = '<div class="panel-body" style="display:grid;gap:12px">' + jobs.map(j => {
     const pct = j.total ? Math.min(100, Math.round(j.done*100/j.total)) : 0;
@@ -5149,6 +5131,35 @@ function renderJobs(){ keepScroll(() => {
     </div>`;
   }).join("") + "</div>";
 }); }
+
+// 左下角入口的角标：只数还在跑的任务，完成和失败的不占数字。
+function updateDlBadge(){
+  const b = $("#dlBadge");
+  if(!b) return;
+  const n = (jobs || []).filter(j => j.state === "running").length;
+  b.hidden = n === 0;
+  b.textContent = String(n);
+}
+
+// 下载任务浮层由左下角按钮开关；任务在任何页面都能看，不再占仓库页的版面。
+function toggleDlPop(force){
+  const el = $("#dlPop");
+  if(!el) return;
+  const show = (typeof force === "boolean") ? force : el.hidden;
+  el.hidden = !show;
+  if(show){ try { refreshJobs(); } catch(e){} }
+}
+
+// 点到浮层和按钮以外的地方就收起，别让它一直挡着页面。
+document.addEventListener("click", e => {
+  const pop = document.getElementById("dlPop");
+  if(!pop || pop.hidden) return;
+  if(pop.contains(e.target)) return;
+  const btn = document.getElementById("dlBtn");
+  if(btn && btn.contains(e.target)) return;
+  pop.hidden = true;
+});
+
 async function cancelJob(id){ try{ await api("/api/hub/downloads/"+id+"/cancel",{method:"POST"}); refreshJobs(); }catch(e){ toast(e.message,"err"); } }
 
 // 两按钮确认框：确认后执行 onYes，取消直接关掉。
