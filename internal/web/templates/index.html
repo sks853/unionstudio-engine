@@ -2653,6 +2653,9 @@ const EXTRA = {
     "加载来源失败": "Failed to load sources",
     "重试": "Retry",
     "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Sources are loaded, but there is no usable repository container, so the repository page stays hidden.",
+    "全部下载": "Download all",
+    "已提交 {n} 个文件": "Queued {n} files",
+    "已提交 {n} 个文件，{m} 个失败": "Queued {n} files, {m} failed",
   },
   ru: {
     "模型插件": "Плагины моделей",
@@ -2664,6 +2667,9 @@ const EXTRA = {
     "加载来源失败": "Не удалось загрузить источники",
     "重试": "Повторить",
     "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Источники загружены, но подходящего контейнера репозитория нет, поэтому страница репозитория не показывается.",
+    "全部下载": "Скачать все",
+    "已提交 {n} 个文件": "Поставлено в очередь файлов: {n}",
+    "已提交 {n} 个文件，{m} 个失败": "Поставлено в очередь файлов: {n}, с ошибкой: {m}",
   },
   fr: {
     "模型插件": "Plugins de modèles",
@@ -2675,6 +2681,9 @@ const EXTRA = {
     "加载来源失败": "Échec du chargement des sources",
     "重试": "Réessayer",
     "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Les sources sont chargées, mais aucun conteneur de dépôt utilisable n’est présent : la page du dépôt reste masquée.",
+    "全部下载": "Tout télécharger",
+    "已提交 {n} 个文件": "{n} fichiers en file d’attente",
+    "已提交 {n} 个文件，{m} 个失败": "{n} fichiers en file d’attente, {m} en échec",
   },
   de: {
     "模型插件": "Modell-Plugins",
@@ -2686,6 +2695,9 @@ const EXTRA = {
     "加载来源失败": "Quellen konnten nicht geladen werden",
     "重试": "Erneut versuchen",
     "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "Quellen sind geladen, aber es gibt keinen nutzbaren Repository-Container – die Repository-Seite bleibt verborgen.",
+    "全部下载": "Alle herunterladen",
+    "已提交 {n} 个文件": "{n} Dateien in die Warteschlange gestellt",
+    "已提交 {n} 个文件，{m} 个失败": "{n} Dateien in die Warteschlange gestellt, {m} fehlgeschlagen",
   },
   ja: {
     "模型插件": "モデルプラグイン",
@@ -2697,6 +2709,9 @@ const EXTRA = {
     "加载来源失败": "ソースの読み込みに失敗しました",
     "重试": "再試行",
     "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "ソースは読み込まれていますが、利用できるリポジトリコンテナがないため、リポジトリページは表示されません。",
+    "全部下载": "すべてダウンロード",
+    "已提交 {n} 个文件": "{n} 件のファイルを登録しました",
+    "已提交 {n} 个文件，{m} 个失败": "{n} 件のファイルを登録しました（{m} 件失敗）",
   },
   ko: {
     "模型插件": "모델 플러그인",
@@ -2708,6 +2723,9 @@ const EXTRA = {
     "加载来源失败": "소스를 불러오지 못했습니다",
     "重试": "다시 시도",
     "来源已加载，但没有可用的仓库容器，界面不会出现模型仓库页": "소스는 로드되었지만 사용할 수 있는 저장소 컨테이너가 없어 저장소 페이지가 표시되지 않습니다.",
+    "全部下载": "모두 다운로드",
+    "已提交 {n} 个文件": "파일 {n}개를 등록했습니다",
+    "已提交 {n} 个文件，{m} 个失败": "파일 {n}개를 등록했습니다 ({m}개 실패)",
   },
 };
 Object.keys(EXTRA).forEach(lang => Object.assign(DICTS[lang], EXTRA[lang]));
@@ -4625,6 +4643,18 @@ function hubSrcParam(sep){
   return hubSourceId ? (sep || "&") + "source=" + encodeURIComponent(hubSourceId) : "";
 }
 
+// activeHubSource 是当前面板背后的来源描述（含它声明的能力清单）。
+function activeHubSource(){
+  return (hubSources || []).find(s => s.id === hubSourceId) || null;
+}
+
+// hubCan 判断当前来源是否声明了某个能力。界面上的入口一律走这里，
+// 不按社区名字写死：插件声明了才有，没声明就不出现。
+function hubCan(op){
+  const s = activeHubSource();
+  return !!(s && (s.capable || []).includes(op));
+}
+
 // loadHubSources 取一次容器与来源，画导航、标签条和页面主体。
 // 加载失败的插件也留一个标签，点开能看到失败原因，而不是整块消失。
 async function loadHubSources(){
@@ -5029,6 +5059,10 @@ function detailHTML(d){
   let defIdx = quants.findIndex(q => /^Q4_K_M$/i.test(q.name));
   if(defIdx < 0) defIdx = 0;
   const defQ = quants[defIdx];
+  // 「全部下载」只在来源自己声明了 bulk 时出现：入口按能力协商给，不按社区写死。
+  const bulkRow = hubCan("bulk")
+    ? `<div class="dl-row" style="justify-content:flex-end;margin-top:8px"><button onclick="downloadAll()">${t("全部下载")}</button></div>`
+    : "";
   return `
     <div class="hd-title"><span class="repo">${esc(d.repo)}</span>
       <button class="ghost" style="padding:2px 8px" title="${t("复制仓库名")}" onclick="copyRepo(dec('${enc(d.repo)}'))">⧉</button></div>
@@ -5072,6 +5106,7 @@ function detailHTML(d){
       </div>
       ${ggufSibs.length ? `<div class="sib-row">${ggufSibs.map(s=>`<button class="primary sm" onclick="openHubDetail(dec('${enc(s.repo)}'))">
         ${esc(s.repo)}</button>`).join("")}</div>` : ""}`}
+      ${bulkRow}
     </div>
     ${sibRow}
     <div class="hd-section">README</div>
@@ -5115,6 +5150,27 @@ async function downloadQuant(){
       return hit ? hit.path : f.name;
     });
     for(const p of paths) await downloadFile(hubDetail.repo, p);
+  } catch(e){ toast(e.message, "err"); }
+}
+
+// downloadAll 走插件声明的 bulk 动作：一次把仓库里的文件全部交给下载队列。
+// 这里不拼每一条下载请求，也不认识「魔塔」——谁声明了 bulk 就调谁，
+// 文件怎么遍历、哪些跳过都归插件，平台只负责放行和把任务挂到界面上。
+async function downloadAll(){
+  if(!hubDetail) return;
+  const src = activeHubSource();
+  if(!src || !hubCan("bulk")) return;
+  try {
+    const j = await api("/api/hub/plugins/" + encodeURIComponent(src.id) + "/op", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({op:"bulk", repo: hubDetail.repo}), timeout: 120000});
+    const d = j.data || {};
+    const ok = (d.jobs || []).length, bad = (d.errors || []).length;
+    toast(bad
+      ? t("已提交 {n} 个文件，{m} 个失败", {n: ok, m: bad})
+      : t("已提交 {n} 个文件", {n: ok}), bad ? "err" : "ok");
+    await refreshJobs();
+    toggleDlPop(true);
   } catch(e){ toast(e.message, "err"); }
 }
 

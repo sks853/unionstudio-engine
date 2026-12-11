@@ -1,8 +1,8 @@
 // 命令 unionstudio-hub-probe 是一个不随产品发版的自检插件，用来实测宿主通道。
 //
 // 它和第三方插件走完全相同的协议：平台发一行 JSON 请求，它回一行 JSON；需要
-// 平台做事时通过注入的 HostClient 打宿主调用帧。唯一用途是 internal/hub 下的
-// 通道验收测试，不要打进发布包。
+// 平台做事时通过注入的 HostClient 打宿主调用帧。用途有两个：internal/hub 下的
+// 通道验收测试，以及真机验收「没声明 bulk 就没有全部下载入口」。不要打进发布包。
 //
 // 参数全部从环境变量读（平台把插件配置以 HUB_CFG_<大写键名> 传进来）：
 //   - HUB_CFG_PROBE_URL：要下载的直链（必填）
@@ -64,26 +64,36 @@ func newProbe() *probeSource {
 	}
 }
 
-// ---- Source 实现：检索/列文件都返回空，这个来源不提供模型列表 ----
+// ---- Source 实现：给一个假仓库，够界面走完「检索 → 详情」 ----
+//
+// 这些返回值只为界面验收服务：探针插件不实现 bulk，所以用它装一个来源，
+// 就能确认「没有声明能力就没有入口」——详情页里不该出现「全部下载」。
 
-func (p *probeSource) ID() string    { return "probe" }
-func (p *probeSource) Name() string  { return "probe" }
-func (p *probeSource) Offline() bool { return false }
+func (p *probeSource) ID() string         { return "probe" }
+func (p *probeSource) Name() string       { return "probe" }
+func (p *probeSource) Offline() bool      { return false }
 func (p *probeSource) OfflineMsg() string { return "" }
-func (p *probeSource) NoteNet(error)       {}
-func (p *probeSource) NoteOK()             {}
+func (p *probeSource) NoteNet(error)      {}
+func (p *probeSource) NoteOK()            {}
 
 func (p *probeSource) Search(context.Context, string, int, int) ([]hub.Model, int64, error) {
-	return nil, 0, nil
+	return []hub.Model{{ID: p.repo, DisplayName: p.repo, Description: "探针插件：不提供真实模型", Family: p.repo}}, 1, nil
 }
 
 func (p *probeSource) Files(context.Context, string) ([]hub.File, error) {
-	return nil, nil
+	return []hub.File{
+		{Path: "probe-1.gguf", Name: "probe-1.gguf", Size: 4 << 20},
+		{Path: "probe-2.gguf", Name: "probe-2.gguf", Size: 4 << 20},
+	}, nil
 }
 
 func (p *probeSource) Resolve(context.Context, string, string) (hub.Link, error) {
 	return hub.Link{URL: p.url, Size: 0}, nil
 }
+
+// OpCaps 只声明 probe 自己那一个动作，不声明 bulk：
+// 平台据此不给「全部下载」入口，这正是这条能力协商的验收点。
+func (p *probeSource) OpCaps() []string { return []string{"probe"} }
 
 // ---- HostCarrier 实现：平台把宿主通道注进来 ----
 

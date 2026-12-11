@@ -274,7 +274,16 @@ func pluginCapabilities(src Source) []string {
 	if _, ok := src.(Detailer); ok {
 		caps = append(caps, "detail", "siblings", "logo")
 	}
+	if c, ok := src.(OpCapper); ok {
+		caps = append(caps, c.OpCaps()...)
+	}
 	return caps
+}
+
+// OpCapper 由带自定义动作的来源实现：把动作名报给平台。
+// 平台据此在界面上给出对应入口——声明了 bulk，仓库详情页才会出现「全部下载」。
+type OpCapper interface {
+	OpCaps() []string
 }
 
 // pluginFail 区分「连不上」和「其它错误」：前者置 offline，平台会冷却 20 秒，

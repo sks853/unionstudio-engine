@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -183,6 +184,7 @@ func normalizeCap(c string) string {
 	return strings.ToLower(strings.TrimSpace(c))
 }
 
+// capable 判断插件是否声明了某个能力。
 func (p *PluginSource) capable(op string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -193,6 +195,36 @@ func (p *PluginSource) capable(op string) bool {
 	return p.caps[op]
 }
 
+// platformCaps 是平台自己认识的能力，按固定顺序报给界面。
+// 其余能力（插件自定义动作，例如 bulk）统一排在后面，界面按名字决定入口。
+var platformCaps = []string{"search", "files", "resolve", "detail", "siblings", "logo"}
+
+// extraCapsLocked 是「插件声明、但平台不认识」的那些动作名（bulk 之类），排好序再交出去。
+// 不排序的话同一份清单每次刷新顺序都可能变，界面的按钮位置会跟着跳。
+//
+// 名字带 Locked 是因为它读 p.caps：调用方必须已经持有 p.mu，
+// 否则要么自己再锁一次（Info 里就是这么死锁的），要么读出半张表。
+func (p *PluginSource) extraCapsLocked() []string {
+	out := make([]string, 0, len(p.caps))
+	for op := range p.caps {
+		if isPlatformCap(op) {
+			continue
+		}
+		out = append(out, op)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func isPlatformCap(op string) bool {
+	for _, c := range platformCaps {
+		if c == op {
+			return true
+		}
+	}
+	return false
+}
+
 // Info 返回给界面的描述。
 func (p *PluginSource) Info() SourceInfo {
 	p.mu.Lock()
@@ -200,11 +232,12 @@ func (p *PluginSource) Info() SourceInfo {
 	caps := make([]string, 0, len(p.caps))
 	// 没加载起来的插件不谈能力：列一堆它现在做不了的事只会误导。
 	if p.loadErr == "" && p.blocked == "" {
-		for _, op := range []string{"search", "files", "resolve", "detail", "siblings", "logo"} {
+		for _, op := range platformCaps {
 			if len(p.caps) == 0 || p.caps[op] {
 				caps = append(caps, op)
 			}
 		}
+		caps = append(caps, p.extraCapsLocked()...)
 	}
 	name := p.spec.Name
 	if name == "" {
@@ -362,16 +395,52 @@ func errCapability(id, op string) error {
 	return fmt.Errorf("插件 %s：%w", id, ErrUnsupported)
 }
 
+// OpResult 是平台转发自定义动作后拿到的东西。
+//
+// Data 是插件自己定义的返回内容（bulk 的提交结果就是它）；插件没给 data 时，
+// Raw 里留着这一次的完整响应，调用方至少还能看到插件写了什么。
+type OpResult struct {
+	Data json.RawMessage
+	Raw  json.RawMessage
+}
+
+// Payload 取「该交给调用方的那一段」：有 data 用 data，否则退回完整响应。
+func (r OpResult) Payload() json.RawMessage {
+	if len(r.Data) > 0 {
+		return r.Data
+	}
+	return r.Raw
+}
+
+// OpCaller 由能接收自定义动作的来源实现。平台只按能力名放行，不解释参数含义。
+type OpCaller interface {
+	CallOp(ctx context.Context, op string, args map[string]any) (OpResult, error)
+}
+
 // CallOp 调插件自己定义的一个动作。
 //
 // 平台不认识这些动作（第二步的容器、第三步的批量下载都靠它），只负责转发参数、
 // 守住超时，并把插件返回的同一套响应结构交回来。
-func (p *PluginSource) CallOp(ctx context.Context, op string, args map[string]any) (*pluginResp, error) {
+//
+// 只放行插件在 describe 里声明过的动作：没声明就调，说明调用方在猜能力，
+// 这时该立刻回 UNSUPPORTED，而不是起一个进程去问它「你会不会」。
+func (p *PluginSource) CallOp(ctx context.Context, op string, args map[string]any) (OpResult, error) {
 	op = strings.TrimSpace(op)
 	if op == "" {
-		return nil, fmt.Errorf("插件 %s：动作名不能为空", p.spec.ID)
+		return OpResult{}, fmt.Errorf("插件 %s：动作名不能为空", p.spec.ID)
 	}
-	return p.call(ctx, pluginReq{Op: op, Args: args})
+	if !p.capable(op) {
+		return OpResult{}, fmt.Errorf("插件 %s：%w（没有声明 %s）", p.spec.ID, ErrUnsupported, op)
+	}
+	resp, err := p.call(ctx, pluginReq{Op: op, Args: args})
+	if err != nil {
+		return OpResult{}, err
+	}
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		return OpResult{}, errBadPlugin(p.spec.ID, "响应不能序列化："+err.Error())
+	}
+	return OpResult{Data: resp.Data, Raw: raw}, nil
 }
 
 // maxPluginLine 是单行输出的上限：插件失控打一整行几百兆也不会把内存吃光。

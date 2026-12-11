@@ -26,6 +26,10 @@ type Client struct {
 	HTTP  *http.Client
 	Token string
 
+	// host 是平台注入的宿主通道；bulk 要靠它把文件交给下载队列。
+	// 它由 ServePlugin 在分发前设置，之后只读。
+	host *HostClient
+
 	// 连续失败后进一小段冷却期：没网时用户点两下检索，不该每次都等满超时。
 	mu           sync.Mutex
 	offlineUntil time.Time
@@ -264,4 +268,134 @@ func (c *Client) Resolve(ctx context.Context, repo, file string) (Link, error) {
 		link.Headers["Authorization"] = "Bearer " + c.Token
 	}
 	return link, nil
+}
+
+// ---- 自定义动作：bulk（全部下载） ----
+
+// bulkMaxFiles 是一次最多提交多少个文件。仓库里常有几十个分片，这个上限只为
+// 拦住「把整棵树当文件列表」的实现，别让一次误点把下载队列塞爆。
+const bulkMaxFiles = 200
+
+// SetHostClient 由 ServePlugin 注入宿主通道：插件不碰磁盘，下载一律交给平台。
+func (c *Client) SetHostClient(h *HostClient) { c.host = h }
+
+// OpCaps 声明本插件的自定义动作。平台据此在仓库详情页给出「全部下载」。
+func (c *Client) OpCaps() []string { return []string{"bulk"} }
+
+// HandleOp 处理自定义动作。本期只有 bulk：把仓库里的文件逐个交给平台下载。
+//
+// 单个文件失败不能拖垮整件事：成功的进 jobs（带任务 id），失败的进 errors
+// （带文件名与原因），两边都逐条列出来，界面才说得清「提交了几个、哪几个没成」。
+func (c *Client) HandleOp(ctx context.Context, op string, args map[string]any) (PluginResp, bool) {
+	if op != "bulk" {
+		return PluginResp{}, false
+	}
+	repo := strings.Trim(strings.TrimSpace(argString(args["repo"])), "/")
+	if !strings.Contains(repo, "/") {
+		return OpFail("仓库名应为 组织/模型 形式"), true
+	}
+	all, err := c.Files(ctx, repo)
+	if err != nil {
+		return OpFail(err.Error()), true
+	}
+	picked, unknown := splitFiles(all, argStrings(args["files"]))
+	if len(picked) == 0 && len(unknown) == 0 {
+		return OpFail("这个仓库里没有可下载的文件"), true
+	}
+	if len(picked) > bulkMaxFiles {
+		picked = picked[:bulkMaxFiles]
+	}
+	if c.host == nil {
+		// 没有通道就一个文件也提交不了，这是整件事做不成，不是某个文件失败。
+		return OpFail("平台没有给这个插件下载通道"), true
+	}
+
+	type item struct {
+		File string `json:"file"`
+		ID   string `json:"id"`
+	}
+	type badItem struct {
+		File  string `json:"file"`
+		Error string `json:"error"`
+	}
+	jobs := make([]item, 0, len(picked))
+	fails := make([]badItem, 0, len(unknown))
+	for _, name := range unknown {
+		fails = append(fails, badItem{File: name, Error: "仓库里没有这个文件"})
+	}
+	for _, f := range picked {
+		res, err := c.host.EnqueueDownload(EnqueueParams{
+			Repo: repo, File: f.Path, Size: f.Size, SHA256: f.Sha256,
+		})
+		if err != nil {
+			fails = append(fails, badItem{File: f.Path, Error: err.Error()})
+			continue
+		}
+		jobs = append(jobs, item{File: f.Path, ID: res.ID})
+	}
+
+	out, err := json.Marshal(map[string]any{
+		"repo":      repo,
+		"total":     len(picked),
+		"submitted": len(jobs),
+		"jobs":      jobs,
+		"errors":    fails,
+	})
+	if err != nil {
+		return OpFail("提交结果不能序列化：" + err.Error()), true
+	}
+	return OpOKData(out), true
+}
+
+// splitFiles 按调用方给的文件名挑出要下载的文件；没给就整仓下载。
+//
+// 只认仓库清单里真实存在的路径：调用方给的字符串会原样变成落盘路径的一部分，
+// 不核对就等于把「写哪儿」交给了请求方。对不上的名字单独回一份，
+// 否则用户以为点了就下，界面上却什么都没有。
+func splitFiles(all []File, want []string) (picked []File, unknown []string) {
+	if len(want) == 0 {
+		return all, nil
+	}
+	byPath := make(map[string]File, len(all))
+	for _, f := range all {
+		byPath[f.Path] = f
+	}
+	picked = make([]File, 0, len(want))
+	seen := map[string]bool{}
+	for _, w := range want {
+		w = strings.TrimSpace(w)
+		if w == "" || seen[w] {
+			continue
+		}
+		seen[w] = true
+		if f, ok := byPath[w]; ok {
+			picked = append(picked, f)
+			continue
+		}
+		unknown = append(unknown, w)
+	}
+	return picked, unknown
+}
+
+// argString 从动作参数里取一个字符串，类型不对就当没给。
+func argString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// argStrings 取一组字符串参数：JSON 解出来是 []any，逐个挑字符串。
+func argStrings(v any) []string {
+	switch t := v.(type) {
+	case []string:
+		return t
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, x := range t {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }

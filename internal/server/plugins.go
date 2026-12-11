@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"unionstudio-engine/internal/config"
 	"unionstudio-engine/internal/hub"
@@ -372,6 +375,99 @@ func (s *Server) handlePluginToggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handlePluginOp 把一次自定义动作转给它所属的插件执行。
+//
+// 平台只做四件事：认出是哪个插件、确认它加载着、确认它声明过这个动作、
+// 把参数原样转过去。动作的含义与成败判定归插件——平台不认识 bulk，也不该认识，
+// 否则每加一种插件能力都要改一次平台。
+//
+// 归属也在这里定：请求只能发给路径里的那个插件，插件那边拿到的「当前来源」
+// 由宿主注入成它自己，参数里写别的来源一律无效。
+func (s *Server) handlePluginOp(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "请指定插件")
+		return
+	}
+	var body map[string]any
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	op, _ := body["op"].(string)
+	op = strings.TrimSpace(op)
+	if op == "" {
+		writeErr(w, http.StatusBadRequest, "请指定 op")
+		return
+	}
+	// 除 op 之外的全部字段原样交给插件：平台不解释它们。
+	delete(body, "op")
+
+	src, err := s.hubs.Get(id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	info, ok := s.hubSourceInfo(id)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "没有这个插件："+id)
+		return
+	}
+	if !info.Loaded {
+		reason := info.Error
+		if reason == "" {
+			reason = "插件没有加载"
+		}
+		writeErr(w, http.StatusConflict, reason)
+		return
+	}
+	caller, ok := src.(hub.OpCaller)
+	if !ok {
+		writeErr(w, http.StatusNotImplemented, "插件 "+id+" 不接受自定义动作")
+		return
+	}
+	// 声明什么才调什么：没声明过的动作连进程都不起，直接拒。
+	if !hasCap(info.Capable, op) {
+		writeErr(w, http.StatusBadRequest, "插件 "+id+" 没有声明 "+op+" 能力")
+		return
+	}
+	// 插件自己还有一层超时（清单里的 timeout_sec）；这里多给一些余量：
+	// 批量提交要逐个走宿主调用，文件多时比一次检索慢得多。
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	res, err := caller.CallOp(ctx, op, body)
+	if err != nil {
+		if errors.Is(err, hub.ErrUnsupported) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": res.Payload()})
+}
+
+// hubSourceInfo 按 id 取来源描述：加载状态与能力清单都从这一份读，
+// 不另外维护一份「谁能做什么」，免得两处说法打架。
+func (s *Server) hubSourceInfo(id string) (hub.SourceInfo, bool) {
+	for _, it := range s.hubs.List() {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return hub.SourceInfo{}, false
+}
+
+// hasCap 判断插件是否声明了某个能力。
+func hasCap(caps []string, op string) bool {
+	for _, c := range caps {
+		if c == op {
+			return true
+		}
+	}
+	return false
 }
 
 // isSecretField 判断某个配置项是不是凭据。按名字识别，不要求插件作者额外声明。

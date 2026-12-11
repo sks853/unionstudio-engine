@@ -81,12 +81,12 @@ func TestHostChannelProbe(t *testing.T) {
 	if err := src.Probe(context.Background()); err != nil {
 		t.Fatalf("describe 探测失败：%v", err)
 	}
-	resp, err := src.CallOp(context.Background(), "probe", nil)
+	res, err := src.CallOp(context.Background(), "probe", nil)
 	if err != nil {
 		t.Fatalf("探针动作失败：%v", err)
 	}
-	if !resp.OK {
-		t.Fatalf("探针动作没有 ok：%+v", resp)
+	if len(res.Data) == 0 {
+		t.Fatalf("探针动作没有返回 data：%s", res.Raw)
 	}
 
 	rep := readProbeReport(t, reportPath)

@@ -267,6 +267,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/hub/plugins/{id}", s.handlePluginRemove)
 	mux.HandleFunc("POST /api/hub/plugins/{id}/config", s.handlePluginConfig)
 	mux.HandleFunc("POST /api/hub/plugins/{id}/toggle", s.handlePluginToggle)
+	mux.HandleFunc("POST /api/hub/plugins/{id}/op", s.handlePluginOp)
 	mux.HandleFunc("GET /api/hub/search", s.handleHubSearch)
 	mux.HandleFunc("GET /api/hub/logo", s.handleHubLogo)
 	mux.HandleFunc("GET /api/hub/siblings", s.handleHubSiblings)
