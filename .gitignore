@@ -13,6 +13,11 @@ recent.json
 *.part
 *.tmp
 
+# 模型权重：体积以 GB 计，属本机数据，任何时候都不入库
+*.gguf
+*.safetensors
+*.bin
+
 # 编辑器
 .vscode/
 .idea/
