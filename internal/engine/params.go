@@ -324,7 +324,7 @@ func buildArgs(inst *Instance, p Params, port int) []string {
 }
 
 // splitArgs 按空白拆分追加参数，但成对引号里的空格不拆：
-// --lora "C:\my adapters\a.bin" 必须是一段，不能被拆成两段。
+// --lora "<适配器目录>/a.bin" 必须是一段，不能被拆成两段。
 // 引号本身不进参数；没有配对的引号按普通字符处理，不让一次手滑吞掉后面全部内容。
 func splitArgs(s string) []string {
 	var (

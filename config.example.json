@@ -1,13 +1,15 @@
 {
-  "listen": "127.0.0.1:8099",
+  "listen": "localhost:8099",
   "model_dirs": [
-    "D:\\models\\gguf"
+    "<模型目录>"
   ],
   "runtime_dirs": [
-    "D:\\llama.cpp\\build\\bin"
+    "<运行时目录>"
   ],
   "llama_server": "",
   "max_instances": 3,
+  "capacity_level": "loose",
   "load_timeout_sec": 240,
-  "modelscope_token": ""
+  "modelscope_token": "",
+  "download_dir": ""
 }

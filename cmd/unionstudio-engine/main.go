@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"embed"
 	"flag"
 	"fmt"
 	"log"
@@ -19,9 +18,6 @@ import (
 	"unionstudio-engine/internal/engine"
 	"unionstudio-engine/internal/server"
 )
-
-//go:embed web/index.html
-var webFS embed.FS
 
 var (
 	version = "dev"
@@ -79,7 +75,7 @@ func main() {
 	runtimes := engine.DetectCached(filepath.Dir(*cfgPath), cfg.LlamaServer, cfg.RuntimeDirs, false)
 
 	mgr := engine.NewManager(engine.Runtime{}, cfg.MaxInstances, time.Duration(cfg.LoadTimeoutSec)*time.Second)
-	srv := server.New(*cfgPath, cfg, mgr, webFS, version, commit, builtAt)
+	srv := server.New(*cfgPath, cfg, mgr, version, commit, builtAt)
 	srv.AdoptRuntimes(runtimes)
 	rt := mgr.Runtime()
 
