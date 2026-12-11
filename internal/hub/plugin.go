@@ -1,11 +1,13 @@
 package hub
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -18,6 +20,11 @@ import (
 //
 // 选子进程而不是进程内加载，是为了让插件和 USE 之间没有编译期耦合：
 // 插件可以用任何语言写、单独发版、崩溃也带不崩平台，离线环境同样能跑。
+//
+// v2 起两边都是流式：插件可以往 stdout 打若干「宿主调用帧」（带 host 字段），
+// 平台办完把结果写回它的 stdin；不带 host 的那一行才是最终响应。
+// 老插件一行请求一行响应、从不打 host 帧，行为完全不变。
+// 请求里的协议版本号仍是 1：能打 host 帧是插件自己的选择，不是版本切换。
 const pluginProtocol = 1
 
 // PluginSpec 是一个外部来源的全部配置，来自 config.HubPlugins。
@@ -43,6 +50,8 @@ type pluginReq struct {
 	Repo  string `json:"repo,omitempty"`
 	File  string `json:"file,omitempty"`
 	Owner string `json:"owner,omitempty"`
+	// Args 是插件自己定义的动作的参数，平台不认识它的含义，只负责转发。
+	Args map[string]any `json:"args,omitempty"`
 }
 
 // pluginResp 是插件返回的响应。只有实际用到的字段会有值。
@@ -72,11 +81,31 @@ type pluginResp struct {
 	Detail   json.RawMessage `json:"detail,omitempty"`
 	Siblings []Sibling       `json:"siblings,omitempty"`
 	Logo     string          `json:"logo,omitempty"`
+
+	// Data 是插件自定义动作的返回内容，平台不认识它，原样交给调用方。
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
+// OpHandler 由插件自己实现：平台转发的自定义动作（第二步的容器、第三步的批量
+// 下载）交给它处理。第二个返回值表示「这个动作归我管」，false 就走默认的
+// 「不支持的操作」。
+//
+// 放在插件侧是为了让插件不必把自己的动作塞进平台的枚举里：平台只转发，不解释。
+type OpHandler interface {
+	HandleOp(ctx context.Context, op string, args map[string]any) (pluginResp, bool)
 }
 
 // PluginSource 把一个外部子进程当作模型库来源。
 type PluginSource struct {
 	spec PluginSpec
+
+	// host 是插件的宿主通道。为 nil 时插件打来的 host 帧一律回 UNSUPPORTED，
+	// 不会静默丢掉——插件至少要能看出「平台没给这条通道」而不是一直等。
+	host *Host
+
+	// blocked 非空表示这个插件不该被加载（例如声明了本期不支持的自定义界面）。
+	// 留一条来源在列表里，附带原因，用户才知道自己装的东西为什么没生效。
+	blocked string
 
 	mu           sync.Mutex
 	caps         map[string]bool
@@ -90,6 +119,23 @@ type PluginSource struct {
 func NewPluginSource(spec PluginSpec) *PluginSource {
 	return &PluginSource{spec: spec, caps: map[string]bool{}}
 }
+
+// SetHost 给这个插件挂上宿主通道。须在第一次调用前设置。
+func (p *PluginSource) SetHost(h *Host) {
+	p.host = h
+	if h != nil {
+		// 宿主需要「当前插件」这个来源去取下载直链，这里反手绑回去。
+		h.bind(p)
+	}
+}
+
+// Block 标记这个插件不加载，reason 会原样显示在插件列表里。
+func (p *PluginSource) Block(reason string) {
+	p.blocked = strings.TrimSpace(reason)
+}
+
+// Blocked 返回不加载的原因；空串表示没被拦。
+func (p *PluginSource) Blocked() string { return p.blocked }
 
 // ID 是配置里写的标识。
 func (p *PluginSource) ID() string { return p.spec.ID }
@@ -107,6 +153,9 @@ func (p *PluginSource) Name() string {
 // Probe 调一次 describe，确认插件能跑、拿到它支持的能力。
 // 失败不阻止其他来源工作，错误留在 Info 里让用户改配置。
 func (p *PluginSource) Probe(ctx context.Context) error {
+	if p.blocked != "" {
+		return fmt.Errorf("插件 %s 未加载：%s", p.spec.ID, p.blocked)
+	}
 	resp, err := p.call(ctx, pluginReq{Op: "describe"})
 	if err != nil {
 		p.mu.Lock()
@@ -145,7 +194,7 @@ func (p *PluginSource) Info() SourceInfo {
 	defer p.mu.Unlock()
 	caps := make([]string, 0, len(p.caps))
 	// 没加载起来的插件不谈能力：列一堆它现在做不了的事只会误导。
-	if p.loadErr == "" {
+	if p.loadErr == "" && p.blocked == "" {
 		for _, op := range []string{"search", "files", "resolve", "detail", "siblings", "logo"} {
 			if len(p.caps) == 0 || p.caps[op] {
 				caps = append(caps, op)
@@ -156,15 +205,20 @@ func (p *PluginSource) Info() SourceInfo {
 	if name == "" {
 		name = p.spec.ID
 	}
+	errMsg := p.loadErr
+	if p.blocked != "" {
+		// 「没加载」的原因优先于「探测失败」：被拦下的插件根本没跑过。
+		errMsg = p.blocked
+	}
 	return SourceInfo{
 		ID:         p.spec.ID,
 		Name:       name,
 		Kind:       "plugin",
-		Enabled:    p.loadErr == "",
+		Enabled:    errMsg == "",
 		Capable:    caps,
 		Offline:    time.Now().Before(p.offlineUntil),
 		OfflineMsg: p.offlineMsg,
-		Error:      p.loadErr,
+		Error:      errMsg,
 	}
 }
 
@@ -287,8 +341,59 @@ func errCapability(id, op string) error {
 	return fmt.Errorf("插件 %s：%w", id, ErrUnsupported)
 }
 
-// call 起一次插件进程并解析响应。
+// CallOp 调插件自己定义的一个动作。
+//
+// 平台不认识这些动作（第二步的容器、第三步的批量下载都靠它），只负责转发参数、
+// 守住超时，并把插件返回的同一套响应结构交回来。
+func (p *PluginSource) CallOp(ctx context.Context, op string, args map[string]any) (*pluginResp, error) {
+	op = strings.TrimSpace(op)
+	if op == "" {
+		return nil, fmt.Errorf("插件 %s：动作名不能为空", p.spec.ID)
+	}
+	return p.call(ctx, pluginReq{Op: op, Args: args})
+}
+
+// maxPluginLine 是单行输出的上限：插件失控打一整行几百兆也不会把内存吃光。
+const (
+	maxPluginLine   = 16 << 20
+	maxPluginOutput = 64 << 20
+)
+
+// isFinalResponse 判断这一行是不是最终响应。
+//
+// 判据是「带 ok 字段」而不是「是合法 JSON」：插件把日志打成 JSON
+// （{"level":"info",...}）很常见，按后者判会把日志当成结果，用户看到的就成了
+// 一个莫名其妙的「未知原因」。
+//
+// 只有 error 没有 ok 的老写法也认，但要额外排除带日志特征键（level/time/ts/msg）
+// 的行——否则一条 {"level":"info","error":"retry 42"} 的日志会被当成失败响应。
+func isFinalResponse(line string) bool {
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &probe); err != nil {
+		return false
+	}
+	if _, ok := probe["ok"]; ok {
+		return true
+	}
+	if _, hasErr := probe["error"]; !hasErr {
+		return false
+	}
+	for _, logKey := range []string{"level", "time", "ts", "msg"} {
+		if _, isLog := probe[logKey]; isLog {
+			return false
+		}
+	}
+	return true
+}
+
+// call 起一次插件进程，写一行请求，边读边处理宿主调用帧，直到拿到最终响应。
+//
+// 整次调用（含它发起的全部宿主调用）共用一个 deadline：插件反复调宿主
+// 不能把时间续下去，否则一个卡住的插件能把请求挂到天荒地老。
 func (p *PluginSource) call(ctx context.Context, req pluginReq) (*pluginResp, error) {
+	if p.blocked != "" {
+		return nil, fmt.Errorf("插件 %s 未加载：%s", p.spec.ID, p.blocked)
+	}
 	cmdName := strings.TrimSpace(p.spec.Command)
 	if cmdName == "" {
 		return nil, fmt.Errorf("插件 %s 没有配置 command", p.spec.ID)
@@ -308,42 +413,131 @@ func (p *PluginSource) call(ctx context.Context, req pluginReq) (*pluginResp, er
 	defer cancel()
 
 	cmd := exec.CommandContext(cctx, cmdName, p.spec.Args...)
-	cmd.Stdin = bytes.NewReader(payload)
-	out := &cappedBuffer{limit: 16 << 20}
 	errb := &cappedBuffer{limit: 64 << 10}
-	cmd.Stdout = out
 	cmd.Stderr = errb
 	cmd.Env = append(os.Environ(), p.envPairs()...)
 
-	runErr := cmd.Run()
-	if cctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("插件 %s 超时（%d 秒没有响应）", p.spec.ID, int(timeout/time.Second))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("插件 %s 无法建立输入管道：%v", p.spec.ID, err)
 	}
-	if runErr != nil {
-		// 进程起不来（路径写错）和进程跑挂（插件自己报错退出）要分开说，
-		// 前者是配置问题，后者要看 stderr。
-		if errorsIsStart(runErr) {
-			return nil, fmt.Errorf("插件 %s 无法启动：%v（请检查 command 与路径）", p.spec.ID, runErr)
-		}
-		msg := strings.TrimSpace(errb.String())
-		if msg == "" {
-			msg = runErr.Error()
-		}
-		return nil, fmt.Errorf("插件 %s 异常退出：%s", p.spec.ID, clip(msg, 500))
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("插件 %s 无法建立输出管道：%v", p.spec.ID, err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("插件 %s 无法启动：%v（请检查 command 与路径）", p.spec.ID, err)
 	}
 
-	line := strings.TrimSpace(out.String())
-	if line == "" {
+	// 进程必须回收：中途 return 也要把它收掉，否则每次失败都留一个僵尸。
+	var waitErr error
+	waited := make(chan struct{})
+	go func() {
+		waitErr = cmd.Wait()
+		close(waited)
+	}()
+	defer func() {
+		// 先关 stdin 告诉插件「不会再有请求了」，正常退出就等它自己走。
+		_ = stdin.Close()
+		select {
+		case <-waited:
+		case <-time.After(2 * time.Second):
+			// 不理会 EOF 的插件不能把整个请求拖死，直接杀掉再收尸。
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			<-waited
+		}
+	}()
+
+	// 请求写不进去不一定是我们的问题：插件可能启动就崩了，管道早断。
+	// 这里不判死，接着读它的输出，错误信息才会落到「异常退出 + stderr」上。
+	_, _ = stdin.Write(payload)
+
+	reader := bufio.NewReaderSize(stdout, 64<<10)
+	var lastBad string
+	// 整个调用读到的输出总量也要有上限：单行限长挡不住「一行一行的狂打」。
+	var readTotal int
+	for {
+		line, rerr := readPluginLine(reader)
+		if line != "" {
+			readTotal += len(line)
+			if readTotal > maxPluginOutput {
+				return nil, fmt.Errorf("插件 %s 输出超过 %d MB，已中止本次调用", p.spec.ID, maxPluginOutput>>20)
+			}
+			if frame, ok := parseHostFrame(line); ok {
+				reply := p.serveHostCall(cctx, frame)
+				if werr := writePluginLine(stdin, reply); werr != nil {
+					return nil, fmt.Errorf("插件 %s 的宿主调用回写失败：%v", p.spec.ID, werr)
+				}
+				continue
+			}
+			if !isFinalResponse(line) {
+				// 插件在结果前面打日志是常态（哪怕那一行是 JSON）：记下来，继续等。
+				lastBad = line
+				continue
+			}
+			var resp pluginResp
+			if err := json.Unmarshal([]byte(line), &resp); err != nil {
+				lastBad = line
+				continue
+			}
+			// 拿到最终响应，本次调用到此为止。
+			return p.accept(&resp)
+		}
+		if rerr == nil {
+			continue
+		}
+		// 输出断了：超时、进程被杀、或者插件压根没给结果，要分开说。
+		if cctx.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("插件 %s 超时（%d 秒没有响应）", p.spec.ID, int(timeout/time.Second))
+		}
+		// 只有进程真的被回收之后，waitErr 与 stderr 才归我们独占读：早读会撞上
+		// exec 内部还在拷 stderr 的协程。
+		exited := false
+		select {
+		case <-waited:
+			exited = true
+		case <-time.After(200 * time.Millisecond):
+		}
+		switch {
+		case lastBad != "":
+			return nil, fmt.Errorf("插件 %s 输出的不是合法 JSON：%s", p.spec.ID, clip(lastBad, 200))
+		case !exited:
+			return nil, fmt.Errorf("插件 %s 提前关闭了输出，没有给出结果", p.spec.ID)
+		case waitErr != nil:
+			if errorsIsStart(waitErr) {
+				return nil, fmt.Errorf("插件 %s 无法启动：%v（请检查 command 与路径）", p.spec.ID, waitErr)
+			}
+			msg := strings.TrimSpace(errb.String())
+			if msg == "" {
+				msg = waitErr.Error()
+			}
+			return nil, fmt.Errorf("插件 %s 异常退出：%s", p.spec.ID, clip(msg, 500))
+		}
 		return nil, fmt.Errorf("插件 %s 没有输出", p.spec.ID)
 	}
-	// 插件可能打了日志再输出结果，取最后一行合法 JSON。
-	if i := strings.LastIndex(line, "\n"); i >= 0 && !json.Valid([]byte(line)) {
-		line = strings.TrimSpace(line[i+1:])
+}
+
+// serveHostCall 执行一帧宿主调用并把结果包成回写帧。
+func (p *PluginSource) serveHostCall(ctx context.Context, f HostFrame) HostReply {
+	reply := HostReply{V: HostProtocol, ID: f.ID}
+	if p.host == nil {
+		reply.Error = NewHostError(CodeUnsupported, "平台没有为这个插件准备宿主通道")
+		return reply
 	}
-	var resp pluginResp
-	if err := json.Unmarshal([]byte(line), &resp); err != nil {
-		return nil, fmt.Errorf("插件 %s 输出的不是合法 JSON：%s", p.spec.ID, clip(line, 200))
+	result, herr := p.host.Handle(ctx, f.Host, f.Params)
+	if herr != nil {
+		reply.Error = herr
+		return reply
 	}
+	reply.OK = true
+	reply.Result = result
+	return reply
+}
+
+// accept 处理最终响应：区分离线与普通失败，并更新来源的冷却状态。
+func (p *PluginSource) accept(resp *pluginResp) (*pluginResp, error) {
 	if !resp.OK {
 		if resp.Offline {
 			p.NoteNet(fmt.Errorf("%s", resp.Error))
@@ -361,7 +555,56 @@ func (p *PluginSource) call(ctx context.Context, req pluginReq) (*pluginResp, er
 		return nil, errBadPlugin(p.spec.ID, msg)
 	}
 	p.NoteOK()
-	return &resp, nil
+	return resp, nil
+}
+
+// readPluginLine 读一行并限长；返回的字符串已去掉行尾换行。
+func readPluginLine(r *bufio.Reader) (string, error) {
+	var buf bytes.Buffer
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if buf.Len()+len(chunk) > maxPluginLine {
+			return "", fmt.Errorf("单行输出超过 %d MB", maxPluginLine>>20)
+		}
+		buf.Write(chunk)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			return strings.TrimSpace(buf.String()), err
+		}
+		return strings.TrimSpace(buf.String()), nil
+	}
+}
+
+// parseHostFrame 判断这一行是不是宿主调用帧。
+//
+// 判据只有一条：带非空 host 字段。老插件没有这个字段，所以永远走最终响应那条路。
+func parseHostFrame(line string) (HostFrame, bool) {
+	var probe struct {
+		V      int             `json:"v"`
+		ID     string          `json:"id"`
+		Host   string          `json:"host"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(line), &probe); err != nil {
+		return HostFrame{}, false
+	}
+	if strings.TrimSpace(probe.Host) == "" {
+		return HostFrame{}, false
+	}
+	return HostFrame{V: probe.V, ID: probe.ID, Host: probe.Host, Params: probe.Params}, true
+}
+
+// writePluginLine 往插件 stdin 写一行 JSON。
+func writePluginLine(w io.Writer, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	_, err = w.Write(b)
+	return err
 }
 
 // envPairs 把配置里的环境变量与插件配置帧平。

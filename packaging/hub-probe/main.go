@@ -1,0 +1,241 @@
+// 命令 unionstudio-hub-probe 是一个不随产品发版的自检插件，用来实测宿主通道。
+//
+// 它和第三方插件走完全相同的协议：平台发一行 JSON 请求，它回一行 JSON；需要
+// 平台做事时通过注入的 HostClient 打宿主调用帧。唯一用途是 internal/hub 下的
+// 通道验收测试，不要打进发布包。
+//
+// 参数全部从环境变量读（平台把插件配置以 HUB_CFG_<大写键名> 传进来）：
+//   - HUB_CFG_PROBE_URL：要下载的直链（必填）
+//   - HUB_CFG_PROBE_REPORT：报告文件绝对路径（必填）
+//   - HUB_CFG_PROBE_UNKNOWN：未知 method 名，缺省 "no.such.method"
+//   - HUB_CFG_PROBE_SECRET_KEY：secret.get 的键，缺省 "token"
+//   - HUB_CFG_PROBE_REPO：仓库名，缺省 "probe/repo"
+//   - HUB_CFG_PROBE_FILE：文件名，缺省 "probe.txt"
+//   - HUB_CFG_PROBE_DEST：正常下载的 dest，缺省 "a-b/probe.txt"
+//   - HUB_CFG_PROBE_BAD_DEST：故意越界的 dest，缺省 "../escape.txt"
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"unionstudio-engine/internal/hub"
+)
+
+// 轮询下载任务状态的节奏：每 200ms 一次，最多等 15 秒。
+const (
+	pollInterval = 200 * time.Millisecond
+	pollTimeout  = 15 * time.Second
+)
+
+type probeSource struct {
+	client *hub.HostClient
+
+	url        string
+	reportPath string
+	unknown    string
+	secretKey  string
+	repo       string
+	file       string
+	dest       string
+	badDest    string
+}
+
+func newProbe() *probeSource {
+	get := func(key, def string) string {
+		if v := os.Getenv("HUB_CFG_" + key); v != "" {
+			return v
+		}
+		return def
+	}
+	return &probeSource{
+		url:        os.Getenv("HUB_CFG_PROBE_URL"),
+		reportPath: os.Getenv("HUB_CFG_PROBE_REPORT"),
+		unknown:    get("PROBE_UNKNOWN", "no.such.method"),
+		secretKey:  get("PROBE_SECRET_KEY", "token"),
+		repo:       get("PROBE_REPO", "probe/repo"),
+		file:       get("PROBE_FILE", "probe.txt"),
+		dest:       get("PROBE_DEST", "a-b/probe.txt"),
+		badDest:    get("PROBE_BAD_DEST", "../escape.txt"),
+	}
+}
+
+// ---- Source 实现：检索/列文件都返回空，这个来源不提供模型列表 ----
+
+func (p *probeSource) ID() string    { return "probe" }
+func (p *probeSource) Name() string  { return "probe" }
+func (p *probeSource) Offline() bool { return false }
+func (p *probeSource) OfflineMsg() string { return "" }
+func (p *probeSource) NoteNet(error)       {}
+func (p *probeSource) NoteOK()             {}
+
+func (p *probeSource) Search(context.Context, string, int, int) ([]hub.Model, int64, error) {
+	return nil, 0, nil
+}
+
+func (p *probeSource) Files(context.Context, string) ([]hub.File, error) {
+	return nil, nil
+}
+
+func (p *probeSource) Resolve(context.Context, string, string) (hub.Link, error) {
+	return hub.Link{URL: p.url, Size: 0}, nil
+}
+
+// ---- HostCarrier 实现：平台把宿主通道注进来 ----
+
+func (p *probeSource) SetHostClient(c *hub.HostClient) { p.client = c }
+
+// ---- OpHandler 实现：probe 动作走宿主通道做一轮自检 ----
+
+func (p *probeSource) HandleOp(_ context.Context, op string, _ map[string]any) (hub.PluginResp, bool) {
+	if op != "probe" {
+		return hub.PluginResp{}, false
+	}
+	if p.client == nil {
+		return hub.OpFail("宿主通道没有注入"), true
+	}
+
+	report := p.runProbe()
+
+	// 报告先在内存里累积，最后一次写入；落盘失败也把错误带进响应，不 panic。
+	if p.reportPath != "" {
+		b, err := json.Marshal(report)
+		if err != nil {
+			return hub.OpFail("报告不是合法 JSON：" + err.Error()), true
+		}
+		if err := os.WriteFile(p.reportPath, b, 0o644); err != nil {
+			report["err"] = "写报告失败：" + err.Error()
+		}
+	}
+
+	b, err := json.Marshal(report)
+	if err != nil {
+		return hub.OpFail(err.Error()), true
+	}
+	return hub.OpOKData(b), true
+}
+
+// runProbe 按顺序走完 7 步自检，每步结果写进报告；通道出错不中断，把错误记进对应字段。
+func (p *probeSource) runProbe() map[string]any {
+	report := map[string]any{
+		"resolve_url": p.url,
+	}
+
+	// 1. config.get：必须是平台返回的原样内容。
+	cfg, err := p.client.Config()
+	if err != nil {
+		report["config"] = map[string]string{}
+		report["err"] = err.Error()
+	} else {
+		report["config"] = cfg
+	}
+
+	// 2. secret.get。
+	secret, err := p.client.Secret(p.secretKey)
+	if err != nil {
+		report["secret"] = ""
+		report["err"] = err.Error()
+	} else {
+		report["secret"] = secret
+	}
+
+	// 3. log.write：固定标记 "probe-log-line"，字段里的令牌交给宿主打码。
+	if err := p.client.Log("info", "probe-log-line", map[string]any{
+		"token": "secret-should-be-masked",
+	}); err != nil {
+		report["log_ok"] = false
+		report["err"] = err.Error()
+	} else {
+		report["log_ok"] = true
+	}
+
+	// 4. progress.report。
+	if err := p.client.Progress("probe", 1, 3); err != nil {
+		report["progress_ok"] = false
+		report["err"] = err.Error()
+	} else {
+		report["progress_ok"] = true
+	}
+
+	// 5. 越界 dest 应被拒，错误码应是 BAD_PARAMS。
+	_, err = p.client.EnqueueDownload(hub.EnqueueParams{
+		Repo: p.repo, File: p.file, Dest: p.badDest,
+	})
+	var he *hub.HostError
+	switch {
+	case errors.As(err, &he):
+		report["bad_dest_code"] = he.Code
+		report["bad_dest_message"] = he.Message
+	case err != nil:
+		report["bad_dest_code"] = ""
+		report["bad_dest_message"] = err.Error()
+	default:
+		report["bad_dest_code"] = ""
+		report["bad_dest_message"] = ""
+	}
+
+	// 6. 未知 method 应回 UNSUPPORTED。
+	err = p.client.Call(p.unknown, nil, nil)
+	if errors.As(err, &he) {
+		report["unknown_code"] = he.Code
+	} else if err != nil {
+		report["unknown_code"] = ""
+		report["err"] = err.Error()
+	} else {
+		report["unknown_code"] = ""
+	}
+
+	// 7. 正常下载：拿 id，轮询到任务不再 running，再列任务清单。
+	enq, err := p.client.EnqueueDownload(hub.EnqueueParams{
+		Repo: p.repo, File: p.file, Dest: p.dest,
+	})
+	if err != nil {
+		report["job_id"] = ""
+		report["job_state"] = "failed"
+		report["job_dest"] = ""
+		report["job_total"] = int64(0)
+		report["err"] = err.Error()
+	} else {
+		report["job_id"] = enq.ID
+		job := p.waitJob(enq.ID)
+		report["job_state"] = job.State
+		report["job_dest"] = job.Dest
+		report["job_total"] = job.Total
+	}
+
+	list, err := p.client.DownloadList()
+	if err != nil {
+		report["job_count"] = 0
+		report["err"] = err.Error()
+	} else {
+		report["job_count"] = len(list.Jobs)
+	}
+
+	return report
+}
+
+// waitJob 轮询任务状态，直到结束或超时；查不到任务就带着错误码返回。
+func (p *probeSource) waitJob(id string) hub.Job {
+	deadline := time.Now().Add(pollTimeout)
+	for {
+		job, err := p.client.DownloadStatus(id)
+		if err != nil {
+			return hub.Job{ID: id, State: "failed", Err: err.Error()}
+		}
+		if job.State != "running" || time.Now().After(deadline) {
+			return job
+		}
+		time.Sleep(pollInterval)
+	}
+}
+
+func main() {
+	if err := hub.ServePlugin(newProbe(), os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

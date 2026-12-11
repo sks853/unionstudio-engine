@@ -6,6 +6,8 @@ package hub
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -75,6 +77,8 @@ type Job struct {
 	State     string `json:"state"` // running|done|failed|canceled
 	Err       string `json:"err,omitempty"`
 	StartedAt int64  `json:"started_at"`
+	// SHA256 是调用方给出的校验值（插件批量下载时常给），留空表示不校验。
+	SHA256 string `json:"sha256,omitempty"`
 
 	cancel context.CancelFunc
 	mu     *sync.Mutex
@@ -96,13 +100,16 @@ func (j *Job) snapshot() Job {
 // Downloads 管理下载队列，限制同时进行的任务数。
 //
 // 下载不区分来源：先向来源要一个直链（Source.Resolve），再由这里统一落盘、
-// 续传、报进度。插件因此不碰磁盘，也不需要自己实现断点续传。
+// 续传、校验、报进度。插件因此不碰磁盘，也不需要自己实现断点续传。
 type Downloads struct {
 	mu   sync.Mutex
 	jobs map[string]*Job
 	seq  int
 	sem  chan struct{}
 	http *http.Client
+	// root 是插件下载的落盘根目录：插件只能往里写相对路径。
+	// 界面发起的下载仍按用户在设置里选的模型目录走，两者互不影响。
+	root string
 }
 
 // NewDownloads 创建下载队列；parallel 小于等于 0 时同时跑 2 个任务。
@@ -117,13 +124,58 @@ func NewDownloads(parallel int) *Downloads {
 	}
 }
 
+// SetRootDir 设定插件下载的落盘根目录（绝对路径）。配置变化时由上层重设。
+func (d *Downloads) SetRootDir(dir string) {
+	d.mu.Lock()
+	d.root = strings.TrimSpace(dir)
+	d.mu.Unlock()
+}
+
+// RootDir 返回插件下载的落盘根目录；没配置时为空串。
+func (d *Downloads) RootDir() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.root
+}
+
+// DownloadRequest 是一次下载的完整描述。
+//
+// Start 是它的简写形式；插件走 Enqueue 提交时能多带「校验值」，
+// 并且可以自己指定下载目录内的相对位置。
+type DownloadRequest struct {
+	Source Source
+	Repo   string
+	File   string
+	// Dest 是已经算好的绝对落盘路径。
+	Dest string
+	// Size 是来源给出的期望大小，只用于界面显示，不参与判定。
+	Size int64
+	// SHA256 非空时下载完必须校验，不匹配算失败。
+	SHA256 string
+}
+
 // Start 提交一个下载任务，返回任务快照。
 func (d *Downloads) Start(src Source, repo, file, dest string) (Job, error) {
+	return d.Enqueue(DownloadRequest{Source: src, Repo: repo, File: file, Dest: dest})
+}
+
+// Enqueue 提交一个下载任务，返回任务快照。
+//
+// 插件发起的下载也走这里：来源由宿主注入为插件自己，所以任务的 Source 就是
+// 插件标识，插件只能查到、取消到自己发起的任务。
+func (d *Downloads) Enqueue(req DownloadRequest) (Job, error) {
+	src := req.Source
 	if src == nil {
 		return Job{}, fmt.Errorf("模型库来源不可用")
 	}
-	if strings.TrimSpace(repo) == "" || strings.TrimSpace(file) == "" {
+	repo := strings.Trim(strings.TrimSpace(req.Repo), "/")
+	file := strings.TrimSpace(req.File)
+	dest := req.Dest
+	if repo == "" || file == "" {
 		return Job{}, fmt.Errorf("仓库和文件名不能为空")
+	}
+	if strings.TrimSpace(dest) == "" {
+		return Job{}, fmt.Errorf("下载路径不能为空")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.mu.Lock()
@@ -131,6 +183,7 @@ func (d *Downloads) Start(src Source, repo, file, dest string) (Job, error) {
 	id := fmt.Sprintf("dl%d-%d", time.Now().Unix()%100000, d.seq)
 	job := &Job{
 		ID: id, Source: src.ID(), Repo: repo, File: file, Dest: dest,
+		Total: req.Size, SHA256: strings.ToLower(strings.TrimSpace(req.SHA256)),
 		State: "running", StartedAt: time.Now().Unix(),
 		cancel: cancel,
 		mu:     &sync.Mutex{},
@@ -149,7 +202,7 @@ func (d *Downloads) Start(src Source, repo, file, dest string) (Job, error) {
 			job.mu.Unlock()
 			return
 		}
-		err := d.run(ctx, src, repo, file, dest, job.set)
+		err := d.run(ctx, src, repo, file, dest, job.SHA256, job.set)
 		job.mu.Lock()
 		switch {
 		case ctx.Err() != nil:
@@ -171,8 +224,8 @@ func (d *Downloads) Start(src Source, repo, file, dest string) (Job, error) {
 	return job.snapshot(), nil
 }
 
-// run 取直链后下载，支持 .part 断点续传。
-func (d *Downloads) run(ctx context.Context, src Source, repo, file, dest string, progress func(done, total int64)) error {
+// run 取直链后下载，支持 .part 断点续传；给了 sha256 就在落盘后校验。
+func (d *Downloads) run(ctx context.Context, src Source, repo, file, dest, sha string, progress func(done, total int64)) error {
 	resolveCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	link, err := src.Resolve(resolveCtx, repo, file)
 	cancel()
@@ -225,7 +278,7 @@ func (d *Downloads) run(ctx context.Context, src Source, repo, file, dest string
 	case http.StatusRequestedRangeNotSatisfiable:
 		// 已经下完了
 		src.NoteOK()
-		return finish(part, dest)
+		return d.finishPart(part, dest, sha)
 	default:
 		return fmt.Errorf("下载失败（HTTP %d）", resp.StatusCode)
 	}
@@ -278,12 +331,40 @@ func (d *Downloads) run(ctx context.Context, src Source, repo, file, dest string
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return finish(part, dest)
+	return d.finishPart(part, dest, sha)
 }
 
-func finish(part, dest string) error {
+// finishPart 把 .part 换成正式文件，并在要求校验时核对 sha256。
+//
+// 校验放在换名之前：校验不过就把 .part 删掉，宁可让用户重下一次，
+// 也不要在模型目录里留一个「看起来正常、其实是坏包」的文件。
+func (d *Downloads) finishPart(part, dest, sha string) error {
+	if sha != "" {
+		got, err := fileSHA256(part)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(got, sha) {
+			_ = os.Remove(part)
+			return fmt.Errorf("校验不一致：期望 %s，实际 %s", sha, got)
+		}
+	}
 	_ = os.Remove(dest)
 	return os.Rename(part, dest)
+}
+
+// fileSHA256 算一个文件的 sha256 十六进制摘要。
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // List 返回全部任务的快照。

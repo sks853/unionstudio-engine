@@ -12,6 +12,26 @@ import (
 // ManifestName 是插件包里必须带的清单文件名。
 const ManifestName = "plugin.json"
 
+// 插件在平台里扮演的角色。缺省是 repo-source：老包没有 kind，就是「一个来源」。
+const (
+	KindRepoContainer = "repo-container"
+	KindRepoSource    = "repo-source"
+	KindApp           = "app"
+)
+
+// 界面形态。本期只支持声明式：平台按 layout 用现有页面渲染。
+const (
+	UIModeDeclarative = "declarative"
+	UIModeCustom      = "custom"
+)
+
+// 容器缺省是 hub：来源默认挂到「模型仓库」这个容器下。
+const DefaultContainer = "hub"
+
+// BlockedCustomUI 是「装了但没加载」的统一说法。
+// 写在这里而不是散在调用方，界面上同一种原因只有一种说法。
+const BlockedCustomUI = "本期不支持自定义界面，未加载"
+
 // Manifest 是插件包里的清单：元信息、入口程序，以及插件自己声明的配置项。
 //
 // 平台不认识任何具体的模型社区：它只读这份清单，知道这个插件叫什么、怎么启动、
@@ -22,6 +42,12 @@ type Manifest struct {
 	Name        string `json:"name"`
 	Version     string `json:"version"`
 	Description string `json:"description"`
+	// Kind 决定这个插件在平台里是什么：仓库容器、来源，还是一个独立应用。
+	Kind string `json:"kind"`
+	// Container 是这个来源要挂到哪个容器；只对 kind=repo-source 有意义。
+	Container string `json:"container"`
+	// UI 声明界面形态；本期只认 declarative。
+	UI ManifestUI `json:"ui"`
 	// Entry 是包内可执行文件的相对路径（Windows 上通常带 .exe）。
 	Entry string   `json:"entry"`
 	Args  []string `json:"args"`
@@ -31,6 +57,14 @@ type Manifest struct {
 	Capabilities []string `json:"capabilities"`
 	// Fields 是插件自己定义的配置项，安装后在设置里按它渲染成表单。
 	Fields []Field `json:"config"`
+}
+
+// ManifestUI 是清单里的界面声明。
+type ManifestUI struct {
+	// Mode 是 declarative 或 custom；custom 本期能装但不加载。
+	Mode string `json:"mode"`
+	// Layout 是容器用哪个页面渲染，例如 hub。
+	Layout string `json:"layout"`
 }
 
 // Field 是一个配置项。Type 决定控件形态，平台不猜语义。
@@ -80,6 +114,20 @@ func (m *Manifest) normalize() {
 	m.Version = strings.TrimSpace(m.Version)
 	m.Description = strings.TrimSpace(m.Description)
 	m.Entry = strings.TrimSpace(m.Entry)
+	m.Kind = strings.ToLower(strings.TrimSpace(m.Kind))
+	if m.Kind == "" {
+		// 老包没有 kind：它们本来就是一个来源。
+		m.Kind = KindRepoSource
+	}
+	m.Container = strings.ToLower(strings.TrimSpace(m.Container))
+	if m.Container == "" {
+		m.Container = DefaultContainer
+	}
+	m.UI.Mode = strings.ToLower(strings.TrimSpace(m.UI.Mode))
+	if m.UI.Mode == "" {
+		m.UI.Mode = UIModeDeclarative
+	}
+	m.UI.Layout = strings.ToLower(strings.TrimSpace(m.UI.Layout))
 	if m.TimeoutSec <= 0 {
 		m.TimeoutSec = 30
 	}
@@ -135,7 +183,32 @@ func (m Manifest) Validate() error {
 	if m.Name == "" {
 		return errors.New("缺少 name")
 	}
+	// 未知 kind 直接拒绝安装：装进来却不知道该拿它干什么，比不装更糟。
+	switch m.Kind {
+	case KindRepoContainer, KindRepoSource, KindApp:
+	default:
+		return fmt.Errorf("kind 只能是 %s / %s / %s", KindRepoContainer, KindRepoSource, KindApp)
+	}
+	// custom 能装不能跑：界面形态是本期的硬限制，但包本身是合法的，
+	// 拒绝安装会让用户没法先把插件放进来等平台支持。
+	switch m.UI.Mode {
+	case UIModeDeclarative, UIModeCustom:
+	default:
+		return fmt.Errorf("ui.mode 只能是 %s 或 %s", UIModeDeclarative, UIModeCustom)
+	}
 	return nil
+}
+
+// NeedLoad 报告这个插件现在该不该被加载。
+// custom 界面本期不加载，但安装与配置不受影响。
+func (m Manifest) NeedLoad() bool { return m.UI.Mode != UIModeCustom }
+
+// BlockReason 给出「不加载」的原因；空串表示可以加载。
+func (m Manifest) BlockReason() string {
+	if !m.NeedLoad() {
+		return BlockedCustomUI
+	}
+	return ""
 }
 
 // ValidPluginID 限定插件标识的字符集：它会出现在 URL、配置和目录名里。

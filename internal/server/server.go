@@ -59,8 +59,12 @@ type Server struct {
 // New 创建服务实例；cfgPath 决定各类旁路文件的存放目录，页面由 internal/web 渲染。
 func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit, builtAt string) *Server {
 	mgr.SetCapacityLevel(engine.ParseLevel(cfg.CapacityLevel))
+	// 下载队列必须先于来源列表建出来：每个插件的宿主通道要挂在这条队列上，
+	// 没有队列插件就没法把文件下到模型目录里。
+	dl := hub.NewDownloads(2)
+	dl.SetRootDir(downloadRoot(cfg))
 	reg := hub.NewRegistry()
-	reg.Replace(buildSources(cfg, filepath.Dir(cfgPath)), cfg.HubDefault)
+	reg.Replace(buildSources(cfg, filepath.Dir(cfgPath), dl), cfg.HubDefault)
 	return &Server{
 		cfgPath: cfgPath,
 		version: version,
@@ -70,7 +74,7 @@ func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit
 		cfg:     cfg,
 		mgr:     mgr,
 		hubs:    reg,
-		dl:      hub.NewDownloads(2),
+		dl:      dl,
 		params:  newParamsStore(cfgPath),
 		favs:    newFavStore(cfgPath),
 		recent:  newRecentStore(cfgPath),
@@ -79,14 +83,14 @@ func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit
 
 // buildSources 组装来源列表：全部来自配置里的插件，没有内置特权来源。
 // 停用的插件不加载；探测失败不摘掉它，界面上能看到「哪条配置没加载起来」，改完保存即可生效。
-func buildSources(cfg config.Config, cfgDir string) []hub.Source {
+func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) []hub.Source {
 	srcs := make([]hub.Source, 0, len(cfg.HubPlugins))
 	for _, p := range cfg.HubPlugins {
 		if p.Disabled {
 			continue
 		}
 		cmd, args := pluginCommand(p, cfgDir)
-		ps := hub.NewPluginSource(hub.PluginSpec{
+		spec := hub.PluginSpec{
 			ID:         p.ID,
 			Name:       p.Name,
 			Command:    cmd,
@@ -95,7 +99,23 @@ func buildSources(cfg config.Config, cfgDir string) []hub.Source {
 			Config:     p.Config,
 			Token:      p.Token,
 			TimeoutSec: p.TimeoutSec,
-		})
+		}
+		ps := hub.NewPluginSource(spec)
+		// 每个插件挂一条只属于自己的宿主通道：插件经它提交下载、查自己的任务，
+		// 队列与来源上下文都由这条通道注入，插件自己接触不到磁盘和别家的任务。
+		ps.SetHost(hub.NewHost(dl, spec))
+		// 包形态的插件先读清单：声明了本期不支持的自定义界面就不起进程，
+		// 但来源留在列表里带原因，用户才知道自己装的东西为什么没生效；
+		// 清单读不出来按现状走探测，错误会由探测给出更具体的信息。
+		if dir := packDir(p, cfgDir); dir != "" {
+			if m, err := hub.ReadManifest(dir); err == nil {
+				if reason := m.BlockReason(); reason != "" {
+					ps.Block(reason)
+					srcs = append(srcs, ps)
+					continue
+				}
+			}
+		}
 		// 探测只是问一句「你能干什么」，超时给短一点，别拖慢启动。
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = ps.Probe(ctx)
@@ -103,6 +123,28 @@ func buildSources(cfg config.Config, cfgDir string) []hub.Source {
 		srcs = append(srcs, ps)
 	}
 	return srcs
+}
+
+// packDir 把配置里的插件目录解析成绝对路径；命令式条目返回空。
+func packDir(p config.HubPlugin, cfgDir string) string {
+	if strings.TrimSpace(p.Dir) == "" {
+		return ""
+	}
+	if filepath.IsAbs(p.Dir) {
+		return filepath.Clean(p.Dir)
+	}
+	return filepath.Join(cfgDir, filepath.FromSlash(p.Dir))
+}
+
+// downloadRoot 是插件下载的落盘根目录：设置里指定的下载位置优先，没填就用第一个模型目录。
+func downloadRoot(cfg config.Config) string {
+	if dir := strings.TrimSpace(cfg.DownloadDir); dir != "" {
+		return dir
+	}
+	if len(cfg.ModelDirs) > 0 {
+		return cfg.ModelDirs[0]
+	}
+	return ""
 }
 
 // pluginCommand 算出插件该执行什么：
@@ -1842,7 +1884,9 @@ func (s *Server) applyConfigKeep(in config.Config, keepPlugins bool) (map[string
 	}
 	// 只换底层来源，不重建下载队列：重建会把正在跑和排队的任务从列表里抹掉，
 	// 用户既看不到进度也没法取消。
-	s.hubs.Replace(buildSources(in, filepath.Dir(s.cfgPath)), in.HubDefault)
+	s.hubs.Replace(buildSources(in, filepath.Dir(s.cfgPath), s.dl), in.HubDefault)
+	// 下载位置跟着配置走：插件下一次 enqueue 就落到新目录，不用重启。
+	s.dl.SetRootDir(downloadRoot(in))
 	// 配置变了（尤其是路径），缓存的探测结果不可信，这里重新探测一次。
 	// 配置本身在上面已经落盘，探测只更新 runtime-cache.json。
 	s.DetectRuntimes(true)
