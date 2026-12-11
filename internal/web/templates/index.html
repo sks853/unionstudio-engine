@@ -690,9 +690,10 @@
         <div class="field"><label data-i18n="参数（每行一个）">参数（每行一个）</label>
           <textarea id="plug_args" rows="2" placeholder="plugins/hf_hub.py"></textarea></div>
         <div class="field"><label data-i18n="令牌">令牌</label>
-          <input id="plug_token" placeholder="留空表示不需要"></div>
+          <input id="plug_token" data-i18n-ph="留空表示不需要" placeholder="留空表示不需要"></div>
         <div style="display:flex;gap:8px;margin-top:10px">
-          <button onclick="addPlugin()" data-i18n="添加插件">添加插件</button>
+          <button id="plug_submit" onclick="addPlugin()" data-i18n="添加插件">添加插件</button>
+          <button class="ghost" id="plug_cancel" onclick="cancelEditPlugin()" style="display:none">取消</button>
         </div>
         <div class="hint" data-i18n="插件协议见 docs/hub-plugins.md：读一行 JSON 请求，写一行 JSON 响应。">插件协议见 docs/hub-plugins.md：读一行 JSON 请求，写一行 JSON 响应。</div>
       </div>
@@ -793,6 +794,9 @@ function restoreScroll(){
 const EN = {
   "已保存": "Saved",
   "该标识已经存在": "That ID is already in use",
+  "编辑": "Edit",
+  "留空表示不修改": "Leave blank to keep the current one",
+  "留空表示不需要": "Leave blank if not needed",
   "确定删除这个插件？": "Delete this plugin?",
   "模型社区插件": "Model hub plugins",
   "用外部程序接入其它模型社区，保存后立即出现在仓库页的来源里": "Plug in other model hubs with an external program; the source shows up as soon as you save",
@@ -1307,6 +1311,9 @@ const EN = {
 const RU = {
   "已保存": "Сохранено",
   "该标识已经存在": "Такой идентификатор уже используется",
+  "编辑": "Изменить",
+  "留空表示不修改": "Оставьте пустым, чтобы не менять",
+  "留空表示不需要": "Оставьте пустым, если не нужно",
   "确定删除这个插件？": "Удалить этот плагин?",
   "模型社区插件": "Плагины сообществ моделей",
   "用外部程序接入其它模型社区，保存后立即出现在仓库页的来源里": "Подключите другие сообщества внешней программой — источник появится сразу после сохранения",
@@ -1560,6 +1567,9 @@ const RU = {
 const FR = {
   "已保存": "Enregistré",
   "该标识已经存在": "Cet identifiant existe déjà",
+  "编辑": "Modifier",
+  "留空表示不修改": "Laisser vide pour conserver",
+  "留空表示不需要": "Laisser vide si inutile",
   "确定删除这个插件？": "Supprimer ce plugin ?",
   "模型社区插件": "Plugins de dépôts de modèles",
   "用外部程序接入其它模型社区，保存后立即出现在仓库页的来源里": "Connectez d'autres dépôts via un programme externe ; la source apparaît dès l'enregistrement",
@@ -1813,6 +1823,9 @@ const FR = {
 const DE = {
   "已保存": "Gespeichert",
   "该标识已经存在": "Diese Kennung ist bereits vergeben",
+  "编辑": "Bearbeiten",
+  "留空表示不修改": "Leer lassen, um beizubehalten",
+  "留空表示不需要": "Leer lassen, wenn nicht nötig",
   "确定删除这个插件？": "Dieses Plugin löschen?",
   "模型社区插件": "Plugins für Modell-Communities",
   "用外部程序接入其它模型社区，保存后立即出现在仓库页的来源里": "Andere Communities per externem Programm anbinden; die Quelle erscheint sofort nach dem Speichern",
@@ -2066,6 +2079,9 @@ const DE = {
 const JA = {
   "已保存": "保存しました",
   "该标识已经存在": "この識別子は既に使われています",
+  "编辑": "編集",
+  "留空表示不修改": "空欄なら変更しません",
+  "留空表示不需要": "不要なら空欄",
   "确定删除这个插件？": "このプラグインを削除しますか？",
   "模型社区插件": "モデルコミュニティプラグイン",
   "用外部程序接入其它模型社区，保存后立即出现在仓库页的来源里": "外部プログラムで他のモデルコミュニティを接続します。保存するとリポジトリページのソースに表示されます",
@@ -2319,6 +2335,9 @@ const JA = {
 const KO = {
   "已保存": "저장했습니다",
   "该标识已经存在": "이미 사용 중인 식별자입니다",
+  "编辑": "편집",
+  "留空表示不修改": "비워 두면 변경하지 않습니다",
+  "留空表示不需要": "필요 없으면 비워 두세요",
   "确定删除这个插件？": "이 플러그인을 삭제할까요?",
   "模型社区插件": "모델 커뮤니티 플러그인",
   "用外部程序接入其它模型社区，保存后立即出现在仓库页的来源里": "외부 프로그램으로 다른 모델 커뮤니티를 연결합니다. 저장하면 저장소 페이지의 소스에 바로 나타납니다",
@@ -3914,6 +3933,7 @@ function renderPlugins(list){
         <span>${esc(p.name || "")}</span>
         <span class="mono muted" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cmd)}</span>
         <span class="pill ${cls}">${st}</span>
+        <button class="ghost sm" onclick="editPlugin(dec('${enc(p.id)}'))">${t("编辑")}</button>
         <button class="ghost sm" onclick="togglePlugin(dec('${enc(p.id)}'))">${disabled ? t("启用") : t("停用")}</button>
         <button class="ghost sm" onclick="removePlugin(dec('${enc(p.id)}'))">${t("删除")}</button>
       </div>` + (failed ? `<div class="hint" style="color:var(--err)">${esc(h.error)}</div>` : "");
@@ -3929,6 +3949,43 @@ async function savePlugins(list){
   } catch(e){ toast(e.message, "err"); }
 }
 
+// 编辑态：正在改哪个插件。为空表示新增。
+// 编辑时令牌框留空，后端按标识沿用原值，改超时不会把私有仓库的钥匙弄丢。
+let editingPlugin = "";
+function editPlugin(id){
+  const c = cfgCache;
+  if(!c) return;
+  const p = (c.hub_plugins || []).find(x => x.id === id);
+  if(!p) return;
+  editingPlugin = id;
+  $("#plug_id").value = p.id;
+  $("#plug_id").disabled = true;
+  $("#plug_name").value = p.name || "";
+  $("#plug_cmd").value = p.command || "";
+  $("#plug_timeout").value = p.timeout_sec || 30;
+  $("#plug_args").value = (p.args || []).join("\n");
+  $("#plug_token").value = "";
+  $("#plug_token").setAttribute("data-i18n-ph", "留空表示不修改");
+  $("#plug_token").placeholder = t("留空表示不修改");
+  const btn = $("#plug_submit");
+  if(btn){ btn.textContent = t("保存"); btn.removeAttribute("data-i18n"); }
+  const cancel = $("#plug_cancel");
+  if(cancel) cancel.style.display = "";
+}
+
+function cancelEditPlugin(){
+  editingPlugin = "";
+  $("#plug_id").disabled = false;
+  ["plug_id","plug_name","plug_cmd","plug_args","plug_token"].forEach(k => { const el = $("#"+k); if(el) el.value = ""; });
+  $("#plug_timeout").value = 30;
+  $("#plug_token").setAttribute("data-i18n-ph", "留空表示不需要");
+  $("#plug_token").placeholder = t("留空表示不需要");
+  const btn = $("#plug_submit");
+  if(btn){ btn.textContent = t("添加插件"); btn.setAttribute("data-i18n", "添加插件"); }
+  const cancel = $("#plug_cancel");
+  if(cancel) cancel.style.display = "none";
+}
+
 async function addPlugin(){
   const id = ($("#plug_id").value || "").trim();
   const name = ($("#plug_name").value || "").trim();
@@ -3940,10 +3997,19 @@ async function addPlugin(){
   if(!command){ toast(t("命令不能为空"), "err"); return; }
   const c = cfgCache || await fetchConfig();
   const list = (c.hub_plugins || []).slice();
-  if(list.some(p => p.id === id)){ toast(t("该标识已经存在"), "err"); return; }
-  list.push({id, name, command, args, token, timeout_sec: timeout, env: {}, disabled: false});
-  await savePlugins(list);
-  ["plug_id","plug_name","plug_cmd","plug_args","plug_token"].forEach(k => { const el = $("#"+k); if(el) el.value = ""; });
+  const editing = editingPlugin;
+  if(!editing && list.some(p => p.id === id)){ toast(t("该标识已经存在"), "err"); return; }
+  const old = editing ? list.find(p => p.id === editing) : null;
+  const item = {
+    id: id, name: name, command: command, args: args,
+    token: token || (old ? old.token : ""),
+    timeout_sec: timeout,
+    env: (old && old.env) || {},
+    disabled: old ? !!old.disabled : false
+  };
+  const next = editing ? list.map(p => p.id === editing ? item : p) : list.concat([item]);
+  await savePlugins(next);
+  cancelEditPlugin();
 }
 
 async function togglePlugin(id){

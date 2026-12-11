@@ -1669,13 +1669,16 @@ func (s *Server) applyConfig(in config.Config) (map[string]any, error) {
 		in.ModelScopeToken = token
 	}
 	// 插件凭据同理：按来源 id 找回原值，用户没动就还是那把钥匙。
+	// 令牌框留空也算「没动」——否则改个超时时间就把私有仓库的钥匙弄丢了。
 	for i := range in.HubPlugins {
-		if !strings.Contains(in.HubPlugins[i].Token, "***") {
+		p := &in.HubPlugins[i]
+		if p.Token != "" && !strings.Contains(p.Token, "***") {
 			continue
 		}
+		p.Token = ""
 		for _, old := range oldPlugins {
-			if old.ID == in.HubPlugins[i].ID {
-				in.HubPlugins[i].Token = old.Token
+			if old.ID == p.ID {
+				p.Token = old.Token
 				break
 			}
 		}
