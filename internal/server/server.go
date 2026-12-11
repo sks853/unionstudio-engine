@@ -38,8 +38,9 @@ type Server struct {
 	cfg config.Config
 
 	mgr *engine.Manager
-	hub *hub.Client
-	dl  *hub.Downloads
+	// hubs 是全部模型库来源：内置魔塔 + 配置里加载的外部社区插件。
+	hubs *hub.Registry
+	dl   *hub.Downloads
 
 	// params 按模型保存加载参数（默认一套 + 若干命名预设），文件与 config.json 同目录。
 	params *paramsStore
@@ -57,8 +58,9 @@ type Server struct {
 
 // New 创建服务实例；cfgPath 决定各类旁路文件的存放目录，页面由 internal/web 渲染。
 func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit, builtAt string) *Server {
-	cli := hub.New(cfg.ModelScopeToken)
 	mgr.SetCapacityLevel(engine.ParseLevel(cfg.CapacityLevel))
+	reg := hub.NewRegistry()
+	reg.Replace(buildSources(cfg), cfg.HubDefault)
 	return &Server{
 		cfgPath: cfgPath,
 		version: version,
@@ -67,12 +69,38 @@ func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit
 		started: time.Now(),
 		cfg:     cfg,
 		mgr:     mgr,
-		hub:     cli,
-		dl:      hub.NewDownloads(cli, 2),
+		hubs:    reg,
+		dl:      hub.NewDownloads(2),
 		params:  newParamsStore(cfgPath),
 		favs:    newFavStore(cfgPath),
 		recent:  newRecentStore(cfgPath),
 	}
+}
+
+// buildSources 组装来源列表：内置魔塔永远在第一位，插件按配置顺序追加。
+// 插件探测失败不摘掉它，界面上能看到「哪条配置没加载起来」，改完保存即可生效。
+func buildSources(cfg config.Config) []hub.Source {
+	srcs := []hub.Source{hub.New(cfg.ModelScopeToken)}
+	for _, p := range cfg.HubPlugins {
+		if p.Disabled {
+			continue
+		}
+		ps := hub.NewPluginSource(hub.PluginSpec{
+			ID:         p.ID,
+			Name:       p.Name,
+			Command:    p.Command,
+			Args:       p.Args,
+			Env:        p.Env,
+			Token:      p.Token,
+			TimeoutSec: p.TimeoutSec,
+		})
+		// 探测只是问一句「你能干什么」，超时给短一点，别拖慢启动。
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = ps.Probe(ctx)
+		cancel()
+		srcs = append(srcs, ps)
+	}
+	return srcs
 }
 
 // DetectRuntimes 读取（或重新探测）本机运行时。force=false 时走缓存，
@@ -122,6 +150,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/batch", s.handleBatch)
 	mux.HandleFunc("DELETE /api/instances/{id}", s.handleRemove)
 	mux.HandleFunc("GET /api/instances/{id}/logs", s.handleLogs)
+	mux.HandleFunc("GET /api/hub/sources", s.handleHubSources)
 	mux.HandleFunc("GET /api/hub/search", s.handleHubSearch)
 	mux.HandleFunc("GET /api/hub/logo", s.handleHubLogo)
 	mux.HandleFunc("GET /api/hub/siblings", s.handleHubSiblings)
@@ -199,6 +228,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			loaded++
 		}
 	}
+	hubOffline, hubMsg := false, ""
+	if def := s.hubs.Default(); def != nil {
+		hubOffline, hubMsg = def.Offline(), def.OfflineMsg()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":       s.version,
 		"commit":        s.commit,
@@ -211,9 +244,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"loaded":        loaded,
 		// 硬件只给概览卡用，探测结果缓存一分钟，不会每两秒起一次 nvidia-smi。
 		"hardware": cachedHardware(),
-		// 魔搭连不上时这里为 true：仓库页据此提示，本地功能完全不受影响。
-		"hub_offline": s.hubClient().Offline(),
-		"hub_msg":     s.hubClient().OfflineMsg(),
+		// 连不上模型社区时这里为 true：仓库页据此提示，本地功能完全不受影响。
+		"hub_offline": hubOffline,
+		"hub_msg":     hubMsg,
+		"hub_source":  s.hubs.DefaultID(),
+		"hub_sources": s.hubs.List(),
 		"runtime": map[string]any{
 			"path":    rt.Path,
 			"name":    rt.Name,
@@ -1022,26 +1057,71 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"model": id, "lines": lines})
 }
 
+// handleHubSources 列出全部模型库来源：内置的与外部插件，带各自的离线状态。
+// 界面上的来源下拉、以及出问题时的排查，都用这一个接口。
+func (s *Server) handleHubSources(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sources": s.hubs.List(),
+		"default": s.hubs.DefaultID(),
+	})
+}
+
 func (s *Server) handleHubDetail(w http.ResponseWriter, r *http.Request) {
 	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
 	if repo == "" {
 		writeErr(w, http.StatusBadRequest, "请指定仓库名，例如 Qwen/Qwen2.5-0.5B-Instruct-GGUF")
 		return
 	}
+	src, err := s.hubSource(r)
+	if err != nil {
+		writeHubErr(w, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	d, err := s.hubClient().Detail(ctx, repo)
+	d, err := sourceDetail(ctx, src, repo)
 	if err != nil {
 		writeHubErr(w, err)
 		return
 	}
 	// 同族的其他仓库顺手带上：取不到就只影响「其他版本」这一块，详情照常返回。
-	sibCtx, sibCancel := context.WithTimeout(r.Context(), 12*time.Second)
-	if _, list, e := s.hubClient().Siblings(sibCtx, repo); e == nil {
-		d.Siblings = list
+	if det, ok := src.(hub.Detailer); ok {
+		sibCtx, sibCancel := context.WithTimeout(r.Context(), 12*time.Second)
+		if _, list, e := det.Siblings(sibCtx, repo); e == nil {
+			d.Siblings = list
+		}
+		sibCancel()
 	}
-	sibCancel()
 	writeJSON(w, http.StatusOK, d)
+}
+
+// sourceDetail 取仓库详情。来源不带详情能力时，用文件列表拼一个最小详情，
+// 界面照样能列出文件并下载，而不是整块变空。
+func sourceDetail(ctx context.Context, src hub.Source, repo string) (*hub.Detail, error) {
+	if det, ok := src.(hub.Detailer); ok {
+		d, err := det.Detail(ctx, repo)
+		if err == nil {
+			return d, nil
+		}
+		if !errors.Is(err, hub.ErrUnsupported) {
+			return nil, err
+		}
+	}
+	files, err := src.Files(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	d := &hub.Detail{Repo: repo, DisplayName: repo, Format: "GGUF"}
+	if i := strings.LastIndex(repo, "/"); i >= 0 {
+		d.DisplayName = repo[i+1:]
+	}
+	q := hub.Quant{Name: "全部文件"}
+	for _, f := range files {
+		q.Files = append(q.Files, hub.QFile{Name: f.Name, Size: f.Size})
+		q.Size += f.Size
+	}
+	d.Quants = []hub.Quant{q}
+	return d, nil
 }
 
 func (s *Server) handleHubSearch(w http.ResponseWriter, r *http.Request) {
@@ -1052,15 +1132,20 @@ func (s *Server) handleHubSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	src, err := s.hubSource(r)
+	if err != nil {
+		writeHubErr(w, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	models, total, err := s.hubClient().Search(ctx, q, size, page)
+	models, total, err := src.Search(ctx, q, size, page)
 	if err != nil {
 		writeHubErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"models": models, "query": q, "total": total, "page": page,
+		"models": models, "query": q, "total": total, "page": page, "source": src.ID(),
 	})
 }
 
@@ -1074,7 +1159,21 @@ func (s *Server) handleHubSiblings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	base, list, err := s.hubClient().Siblings(ctx, repo)
+	src, err := s.hubSource(r)
+	if err != nil {
+		writeHubErr(w, err)
+		return
+	}
+	det, ok := src.(hub.Detailer)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "base": repo, "models": []hub.Sibling{}})
+		return
+	}
+	base, list, err := det.Siblings(ctx, repo)
+	if errors.Is(err, hub.ErrUnsupported) {
+		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "base": repo, "models": []hub.Sibling{}})
+		return
+	}
 	if err != nil {
 		writeHubErr(w, err)
 		return
@@ -1102,9 +1201,13 @@ func (s *Server) handleHubLogo(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	logo, err := s.hubClient().OrgAvatar(ctx, owner)
-	if err != nil {
-		logo = ""
+	logo := ""
+	if src, err := s.hubSource(r); err == nil {
+		if det, ok := src.(hub.Detailer); ok {
+			if got, e := det.OrgAvatar(ctx, owner); e == nil {
+				logo = got
+			}
+		}
 	}
 	s.logoMu.Lock()
 	s.logos[owner] = logo
@@ -1120,19 +1223,25 @@ func (s *Server) handleHubFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	files, err := s.hubClient().Files(ctx, repo)
+	src, err := s.hubSource(r)
 	if err != nil {
 		writeHubErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "files": files})
+	files, err := src.Files(ctx, repo)
+	if err != nil {
+		writeHubErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "files": files, "source": src.ID()})
 }
 
 func (s *Server) handleDownloadStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Repo string `json:"repo"`
-		File string `json:"file"`
-		Dir  string `json:"dir"`
+		Source string `json:"source"`
+		Repo   string `json:"repo"`
+		File   string `json:"file"`
+		Dir    string `json:"dir"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "请求体不是合法 JSON")
@@ -1178,7 +1287,12 @@ func (s *Server) handleDownloadStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "非法的仓库名，下载路径超出了目标目录")
 		return
 	}
-	job, err := s.dl.Start(repo, body.File, dest)
+	src, err := s.hubs.Get(strings.TrimSpace(body.Source))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	job, err := s.dl.Start(src, repo, body.File, dest)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -1514,6 +1628,10 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg
 	s.mu.Unlock()
 	cfg.ModelScopeToken = maskToken(cfg.ModelScopeToken)
+	// 插件凭据同样不该出现在页面源码里。
+	for i := range cfg.HubPlugins {
+		cfg.HubPlugins[i].Token = maskToken(cfg.HubPlugins[i].Token)
+	}
 	writeJSON(w, http.StatusOK, cfg)
 }
 
@@ -1544,10 +1662,23 @@ func (s *Server) applyConfig(in config.Config) (map[string]any, error) {
 	s.mu.Lock()
 	token := s.cfg.ModelScopeToken
 	oldListen := s.cfg.Listen
+	oldPlugins := append([]config.HubPlugin(nil), s.cfg.HubPlugins...)
 	s.mu.Unlock()
 	// 前端拿到的是打码 token，原样回传时保留旧值。
 	if strings.Contains(in.ModelScopeToken, "***") {
 		in.ModelScopeToken = token
+	}
+	// 插件凭据同理：按来源 id 找回原值，用户没动就还是那把钥匙。
+	for i := range in.HubPlugins {
+		if !strings.Contains(in.HubPlugins[i].Token, "***") {
+			continue
+		}
+		for _, old := range oldPlugins {
+			if old.ID == in.HubPlugins[i].ID {
+				in.HubPlugins[i].Token = old.Token
+				break
+			}
+		}
 	}
 	// 用户显式填了运行时路径，就必须落在已添加的运行时搜索目录里。
 	// 早先这里是「自动把所在目录补进搜索目录」，结果是用户删掉目录、点保存，
@@ -1600,13 +1731,9 @@ func (s *Server) applyConfig(in config.Config) (map[string]any, error) {
 			}()
 		}
 	}
-	cli := hub.New(in.ModelScopeToken)
-	s.mu.Lock()
-	s.hub = cli
-	s.mu.Unlock()
-	// 只换底层客户端，不重建下载队列：重建会把正在跑和排队的任务从列表里抹掉，
+	// 只换底层来源，不重建下载队列：重建会把正在跑和排队的任务从列表里抹掉，
 	// 用户既看不到进度也没法取消。
-	s.dl.SetClient(cli)
+	s.hubs.Replace(buildSources(in), in.HubDefault)
 	// 配置变了（尤其是路径），缓存的探测结果不可信，这里重新探测一次。
 	// 配置本身在上面已经落盘，探测只更新 runtime-cache.json。
 	s.DetectRuntimes(true)
@@ -1624,11 +1751,10 @@ func (s *Server) saveConfig() error {
 	return config.Save(s.cfgPath, cfg)
 }
 
-// hubClient 取当前生效的魔搭客户端；保存配置时指针会被替换，所以不能直接读字段。
-func (s *Server) hubClient() *hub.Client {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.hub
+// hubSource 按查询参数 source 取来源；没给就用默认来源。
+// 已加载但 probe 失败的插件在这里也照常返回，让用户看到真实报错而不是「不存在」。
+func (s *Server) hubSource(r *http.Request) (hub.Source, error) {
+	return s.hubs.Get(strings.TrimSpace(r.URL.Query().Get("source")))
 }
 
 func safeUnder(dir string, roots []string) bool {
@@ -1667,12 +1793,16 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]any{"error": msg})
 }
 
-// writeHubErr 把魔搭的失败分成「离线」和「接口失败」两类：
-// 前端看到 offline 就提示断网，而不是把一段 DNS 报错甩给用户。
+// writeHubErr 把模型库的失败分成三类：来源不存在（配置问题，400）、
+// 离线（连不上社区）、接口失败。前端按 code 给不同提示。
 func writeHubErr(w http.ResponseWriter, err error) {
 	code := "hub_failed"
-	if errors.Is(err, hub.ErrOffline) {
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, hub.ErrSourceNotFound):
+		code, status = "source_not_found", http.StatusBadRequest
+	case errors.Is(err, hub.ErrOffline):
 		code = "offline"
 	}
-	writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "code": code})
+	writeJSON(w, status, map[string]any{"error": err.Error(), "code": code})
 }

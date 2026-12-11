@@ -56,8 +56,12 @@ USE（UnionStudioEngine）是 UnionStudio 的本地模型运行时：扫描本�
     │   ├── hardware.go        CPU / 内存 / GPU 探测
     │   ├── sysproc_windows.go Windows 隐藏窗口、Job Object、结束进程树
     │   └── sysproc_other.go   其他平台的等价实现
-    ├── hub/                   上游模型仓库
-    │   ├── hub.go             检索、下载任务
+    ├── hub/                   模型社区（来源）
+    │   ├── source.go          Source 接口、可选能力 Detailer、来源描述
+    │   ├── modelscope.go      内置魔塔来源
+    │   ├── plugin.go          外部插件来源：子进程 + JSON over stdio
+    │   ├── registry.go        来源注册表与默认来源
+    │   ├── hub.go             数据类型、下载队列（统一落盘与续传）
     │   ├── detail.go          仓库详情、量化聚合
     │   ├── family.go          同族仓库聚合
     │   └── logo.go            组织商标
@@ -68,6 +72,12 @@ USE（UnionStudioEngine）是 UnionStudio 的本地模型运行时：扫描本�
         ├── gateway.go         /v1 兼容入口
         └── dialog.go          本机目录选择框
 ```
+
+新增一个模型社区**不需要动 Go 代码**：按 [hub-plugins.md](hub-plugins.md) 的协议写一个可执行程序，
+在设置页登记即可。只有两种情况才需要改这里：内置来源本身的行为要变，或者协议要加操作。
+
+来源之间只共享 `Source` 接口：检索、列文件、取直链。下载（`.part`、Range 续传、进度、落盘）
+统一在 `hub.go` 里做，所以插件作者不用管磁盘，也不会出现两个来源各自一套下载逻辑。
 
 `pathutil` 存在的理由：同一个目录可能以 `<模型根目录>`、`<模型根目录>/`、反斜杠与正斜杠混排、经软链接解析后的真实路径等多种形式出现。路径比较散落在扫描、鉴权、下载落盘三处，各写一套就必然出现"配置里加了目录但鉴权说不在里面"。新增路径比较一律走 `pathutil`。
 

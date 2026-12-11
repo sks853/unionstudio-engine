@@ -43,7 +43,7 @@ curl http://localhost:8099/api/status
 | 收藏 | `GET /api/models/favorites`、`POST /api/models/favorites` |
 | 运行时 | `GET /api/runtimes`、`POST /api/runtimes/select` |
 | 实例 | `GET /api/instances`、`POST /api/instances`、`POST /api/instances/batch`、`DELETE /api/instances/{id}`、`GET /api/instances/{id}/logs` |
-| 模型仓库 | `GET /api/hub/search`、`GET /api/hub/detail`、`GET /api/hub/files`、`GET /api/hub/siblings`、`GET /api/hub/logo` |
+| 模型仓库 | `GET /api/hub/sources`、`GET /api/hub/search`、`GET /api/hub/detail`、`GET /api/hub/files`、`GET /api/hub/siblings`、`GET /api/hub/logo` |
 | 下载 | `GET /api/hub/downloads`、`POST /api/hub/downloads`、`POST /api/hub/downloads/{id}/cancel`、`POST /api/hub/downloads/{id}/delete`、`DELETE /api/hub/downloads` |
 | 配置 | `GET /api/config`、`POST /api/config`、`GET /api/config/export`、`POST /api/config/import` |
 | 目录选择 | `POST /api/dialog/folder` |
@@ -74,6 +74,8 @@ curl http://localhost:8099/api/status
   },
   "hub_offline": false,
   "hub_msg": "",
+  "hub_source": "modelscope",
+  "hub_sources": [{ "id": "modelscope", "name": "魔塔社区", "kind": "builtin", "enabled": true, "capable": ["search", "files", "resolve"], "offline": false }],
   "runtime": { "path": "<运行时路径>", "name": "llama-server", "backend": "cuda", "version": "<版本号>", "ok": true, "err": "" }
 }
 ```
@@ -82,7 +84,9 @@ curl http://localhost:8099/api/status
 
 - `loaded` 是处于 `ready` 状态的实例数，不含正在加载的。
 - `hardware.source` 为 `none` 表示没读到 NVIDIA 显卡信息，推荐参数会退到保守值，`note` 里会说明原因。
-- `hub_offline` 为真表示上游模型仓库连续请求失败，已进入冷却；此时检索与下载接口直接返回离线提示，`hub_msg` 里有面向用户的说明。本地模型与已加载实例完全不受影响。
+- `hub_offline` / `hub_msg` 描述的是**默认来源**的连通性；`hub_source` 是默认来源标识，
+  `hub_sources` 是全部来源的精简列表（完整信息用 `/api/hub/sources`）。某个社区连不上时，
+  本地模型与已加载实例完全不受影响。
 
 ## 5. 模型库
 
@@ -394,7 +398,43 @@ curl http://localhost:8099/api/status
 
 ## 10. 模型仓库
 
-这些接口访问上游公开模型仓库。上游连续失败时进入冷却，期间返回离线提示（`hub_offline` 为真），不做无意义重试。
+这些接口访问模型社区。内置来源是魔塔（ModelScope），其它社区通过插件接入（见
+[hub-plugins.md](hub-plugins.md)）。所有接口都接受 `source` 参数指定来源，不传就用默认来源；
+来源标识不存在时返回 400 和 `code: "source_not_found"`。
+
+上游连续失败时该来源进入冷却，期间返回离线提示（`code: "offline"`），不做无意义重试。
+
+### `GET /api/hub/sources`
+
+返回全部可用来源；界面的来源下拉和排查插件问题都用它。
+
+```json
+{
+  "default": "modelscope",
+  "sources": [
+    {
+      "id": "modelscope",
+      "name": "魔塔社区",
+      "kind": "builtin",
+      "enabled": true,
+      "capable": ["search", "files", "resolve", "detail", "siblings", "logo"],
+      "offline": false
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face",
+      "kind": "plugin",
+      "enabled": false,
+      "capable": [],
+      "offline": false,
+      "error": "插件 huggingface 无法启动：…"
+    }
+  ]
+}
+```
+
+`enabled` 为假时 `error` 说明哪里配错了。`capable` 是这个来源支持的操作：只有
+`search`/`files`/`resolve` 是必须的，`detail`/`siblings`/`logo` 缺了只影响详情页的增强展示。
 
 ### `GET /api/hub/search?q=&size=&page=`
 
@@ -403,6 +443,7 @@ curl http://localhost:8099/api/status
 | `q` | 关键词 |
 | `size` | 每页条数，上限 50 |
 | `page` | 页码，从 1 开始 |
+| `source` | 来源标识；不传用默认来源 |
 
 返回：
 
@@ -431,13 +472,14 @@ curl http://localhost:8099/api/status
 }
 ```
 
-### `GET /api/hub/detail?repo=`
+### `GET /api/hub/detail?repo=&source=`
 
 `repo` 形如 `<组织>/<仓库>`。返回详情：
 
 ```json
 {
   "repo": "<组织>/<仓库>",
+  "homepage": "<仓库网页地址，来源没提供时为空>",
   "display_name": "<名称>",
   "chinese_name": "",
   "description": "<描述>",
@@ -466,7 +508,10 @@ curl http://localhost:8099/api/status
 
 `quants` 是按量化档位聚合的结果，`files` 是可以单独下载的文件清单。`readme` 超过 200 KB 会截断，避免大仓库把响应撑爆。
 
-### `GET /api/hub/files?repo=`
+来源不支持详情（`capable` 里没有 `detail`）时，这里退化成一个最小详情：`quants` 只有一档
+「全部文件」，内容来自该来源的文件列表——界面仍然能列文件、能下载，只是没有量化分组和 README。
+
+### `GET /api/hub/files?repo=&source=`
 
 仓库的完整文件清单，不区分格式——原始权重（非 GGUF）也会列出来，便于按需单独下载。
 
@@ -479,11 +524,12 @@ curl http://localhost:8099/api/status
 
 `is_lfs` 为真表示该文件由大文件存储托管，下载时按解析后的真实地址取。
 
-### `GET /api/hub/siblings?repo=`
+### `GET /api/hub/siblings?repo=&source=`
 
 返回同族仓库列表（不同量化、不同尺寸的兄弟仓库），结构同 `detail.siblings`。
+来源不支持同族时返回空列表，不算错误。
 
-### `GET /api/hub/logo?owner=`
+### `GET /api/hub/logo?owner=&source=`
 
 按组织名取商标头像，返回 `{"owner":"<组织>","logo":"<头像地址>"}`。取不到时 `logo` 为空字符串而不是报错——列表里的破图由前端自己兜底。结果在进程内缓存。
 
@@ -496,6 +542,7 @@ curl http://localhost:8099/api/status
 ```json
 {
   "id": "<任务标识>",
+  "source": "<来源标识>",
   "repo": "<组织>/<仓库>",
   "file": "<仓库内相对路径>",
   "dest": "<落盘路径>",
@@ -512,12 +559,15 @@ curl http://localhost:8099/api/status
 ### `POST /api/hub/downloads`
 
 ```json
-{ "repo": "<组织>/<仓库>", "file": "<仓库内相对路径>", "dir": "" }
+{ "source": "<来源标识>", "repo": "<组织>/<仓库>", "file": "<仓库内相对路径>", "dir": "" }
 ```
 
+- `source` 留空用默认来源；来源不存在返回 400。
 - `dir` 留空时：优先用配置的 `download_dir`，其次第一个模型目录。
 - `dir` 必须是已配置模型目录及其子目录，否则 400。
 - 落盘位置为 `<dir>/<repo>/<file>`，仓库名里的 `..` 段会被拒绝，路径不允许逃出目标目录。
+- 下载由 USE 自己完成：向来源要一个直链后，跟随重定向、写 `.part`、断点续传、报进度，
+  插件不参与落盘。
 
 返回新建的任务对象。
 

@@ -30,6 +30,28 @@ type Config struct {
 	// DownloadDir 是模型下载的落盘位置。留空就用 ModelDirs 的第一个目录；
 	// 填了就必须落在某个模型目录之下，否则下载会被拒绝（配置写错不该把文件丢到别处）。
 	DownloadDir string `json:"download_dir"`
+	// HubDefault 是默认模型库来源的 id；留空或指向不存在的来源时用内置魔塔。
+	HubDefault string `json:"hub_default"`
+	// HubPlugins 是外部模型社区插件，按配置顺序排在内置来源之后。
+	HubPlugins []HubPlugin `json:"hub_plugins"`
+}
+
+// HubPlugin 是一个外部模型库来源。平台按这份配置起子进程、走 JSON 协议，
+// 协议与接入方式见 docs/hub-plugins.md。
+type HubPlugin struct {
+	// ID 是来源标识，会出现在接口参数里，只能用字母、数字、下划线和短横线。
+	ID string `json:"id"`
+	// Name 是界面上的展示名；留空用插件自己 describe 的名字。
+	Name string `json:"name"`
+	// Command 是要执行的文件；解释型语言在这里写解释器，Args 里写脚本路径。
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	// Env 是额外环境变量；Token 会以 HUB_TOKEN 传给插件。
+	Env        map[string]string `json:"env"`
+	Token      string            `json:"token"`
+	TimeoutSec int               `json:"timeout_sec"`
+	// Disabled 为 true 时保留配置但不加载，方便临时停用。
+	Disabled bool `json:"disabled"`
 }
 
 const (
@@ -91,6 +113,8 @@ func Load(path string) (Config, error) {
 	cfg.LlamaServer = raw.LlamaServer
 	cfg.ModelScopeToken = strings.TrimSpace(raw.ModelScopeToken)
 	cfg.DownloadDir = strings.TrimSpace(raw.DownloadDir)
+	cfg.HubDefault = strings.TrimSpace(raw.HubDefault)
+	cfg.HubPlugins = raw.HubPlugins
 	if raw.MaxInstances > 0 {
 		cfg.MaxInstances = raw.MaxInstances
 	}
@@ -162,6 +186,66 @@ func (c *Config) normalize() {
 	}
 	c.ModelDirs = cleanModelDirs(c.ModelDirs)
 	c.RuntimeDirs = cleanDirs(c.RuntimeDirs)
+	c.HubPlugins = cleanHubPlugins(c.HubPlugins)
+	c.HubDefault = strings.TrimSpace(c.HubDefault)
+	if c.HubDefault == "" || !hasHubPlugin(c.HubPlugins, c.HubDefault) {
+		// 指向不存在的插件时收敛到内置来源，避免状态页一直显示一个空来源。
+		c.HubDefault = DefaultHubSource
+	}
+}
+
+// DefaultHubSource 是内置的默认模型库来源。
+const DefaultHubSource = "modelscope"
+
+// cleanHubPlugins 丢掉没有 id 或没有 command 的条目，并对 id 去重。
+// 手改坏的配置不该让整个模型库打不开，坏的那条跳过就行。
+func cleanHubPlugins(in []HubPlugin) []HubPlugin {
+	out := make([]HubPlugin, 0, len(in))
+	seen := map[string]bool{}
+	for _, p := range in {
+		p.ID = strings.TrimSpace(p.ID)
+		p.Name = strings.TrimSpace(p.Name)
+		p.Command = strings.TrimSpace(p.Command)
+		if p.ID == "" || p.Command == "" || p.ID == DefaultHubSource || seen[p.ID] {
+			continue
+		}
+		// 环境变量里的 key 不能带 = 或空，直接滤掉这种明显写坏的项。
+		if p.Env != nil {
+			env := make(map[string]string, len(p.Env))
+			for k, v := range p.Env {
+				k = strings.TrimSpace(k)
+				if k == "" || strings.Contains(k, "=") {
+					continue
+				}
+				env[k] = v
+			}
+			p.Env = env
+		}
+		if p.TimeoutSec <= 0 {
+			p.TimeoutSec = 30
+		}
+		if p.TimeoutSec < 1 {
+			p.TimeoutSec = 1
+		}
+		if p.TimeoutSec > 600 {
+			p.TimeoutSec = 600
+		}
+		seen[p.ID] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+func hasHubPlugin(list []HubPlugin, id string) bool {
+	if id == DefaultHubSource {
+		return true
+	}
+	for _, p := range list {
+		if p.ID == id && !p.Disabled {
+			return true
+		}
+	}
+	return false
 }
 
 // isCapacityLevel 判断档位字符串是否属于那五个合法取值。
@@ -298,5 +382,36 @@ func (c Config) Validate() error {
 			return errors.New("下载位置要放在模型目录里：填模型目录本身或它的子目录")
 		}
 	}
+	for _, p := range c.HubPlugins {
+		if !validPluginID(p.ID) {
+			return fmt.Errorf("来源标识 %q 不合法：只能用字母、数字、下划线和短横线", p.ID)
+		}
+		if p.ID == DefaultHubSource {
+			return fmt.Errorf("来源标识 %s 是内置来源，请换一个", DefaultHubSource)
+		}
+		if strings.TrimSpace(p.Command) == "" {
+			return fmt.Errorf("来源 %s 没有填 command", p.ID)
+		}
+		if p.TimeoutSec < 1 || p.TimeoutSec > 600 {
+			return fmt.Errorf("来源 %s 的超时请填 1..600 秒", p.ID)
+		}
+	}
+	// 默认来源指向被停用或不存在的插件不算错误：normalize 会把它收敛回内置来源，
+	// 停用一个插件不该连带让整次保存失败。
 	return nil
+}
+
+// validPluginID 限定来源标识的字符集：它会出现在 URL 查询参数和配置里。
+func validPluginID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }

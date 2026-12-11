@@ -13,8 +13,10 @@ import (
 // 里面已经带了每个量化的总大小和文件清单，正好对应界面上的量化下拉
 // “Download Options” 下拉，不用再单独查 repo/files。
 type Detail struct {
-	Repo        string   `json:"repo"`
-	DisplayName string   `json:"display_name"`
+	Repo        string `json:"repo"`
+	DisplayName string `json:"display_name"`
+	// Homepage 是仓库在那家社区上的网页地址；插件来源可选提供，没有就不显示外链。
+	Homepage    string   `json:"homepage,omitempty"`
 	ChineseName string   `json:"chinese_name"`
 	Description string   `json:"description"`
 	NickName    string   `json:"nick_name"`
@@ -130,6 +132,7 @@ func (c *Client) Detail(ctx context.Context, repo string) (*Detail, error) {
 
 	out := &Detail{
 		Repo:        repo,
+		Homepage:    fmt.Sprintf("%s/models/%s", apiBase, strings.Join(parts, "/")),
 		DisplayName: d.ChineseName,
 		ChineseName: d.ChineseName,
 		Description: strings.TrimSpace(d.Description),
