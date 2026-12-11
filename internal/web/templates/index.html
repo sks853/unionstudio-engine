@@ -106,6 +106,7 @@
   /* 这两个块自己写了 display，作者样式会盖掉 hidden 的 UA 样式；
      显式补一条，hidden 才是真的隐藏——否则空态和内容会叠在一起。 */
   .hub[hidden],.hub-none[hidden]{display:none}
+  #pageHead[hidden]{display:none}
   .plug-group{font:600 10.5px/1 var(--mono);letter-spacing:.08em;color:var(--dim);
             text-transform:uppercase;padding:14px 0 6px}
   #plugList > .plug-group:first-child{padding-top:2px}
@@ -531,7 +532,7 @@
 
   <div class="workspace">
     <header class="top">
-      <div>
+      <div id="pageHead">
         <h2 id="pageTitle" style="margin:0;font-size:17px;font-weight:650;letter-spacing:.2px" data-i18n="全局面板">全局面板</h2>
         <div class="muted" style="font-size:11.5px;margin-top:1px" id="pageSub" data-i18n="运行时状态与已加载实例">运行时状态与已加载实例</div>
       </div>
@@ -4635,7 +4636,7 @@ let hubNavReady = false, hubSig = "";
 // 当前面板的状态：检索词、结果、分页、选中仓库、详情，以及检索中标志。
 // 这些都是切面板时要保存 / 恢复的对象，必须显式声明——漏一个，hubSnapshot 一读就抛
 // ReferenceError，切换和记忆会一起失效。
-let hubTotal = 0, hubQ = "", hubPage = 1, hubSel = "", hubDetail = null, hubBusy = false;
+let hubTotal = 0, hubQ = "", hubPage = 1, hubSel = "", hubDetail = null, hubBusy = false, hubListErr = "";
 const hubPanels = new Map();
 
 // hubSrcParam 返回拼接在接口地址后面的来源参数；没选来源时不带。
@@ -4780,8 +4781,10 @@ function applyHubNav(){
   const cur = activeHubContainer();
   if(btn) btn.style.display = cur ? "" : "none";
   if(txt) txt.textContent = hubContainerLabel(cur);
-  const hubPage = document.querySelector("#page-hub");
-  if(hubPage && hubPage.classList.contains("active")){
+  const hubPageEl = document.querySelector("#page-hub");
+  if(hubPageEl && hubPageEl.classList.contains("active")){
+    // 容器是后来装上（或刚被删）的时候，页头也要跟着出现/收起。
+    $("#pageHead").hidden = !cur;
     $("#pageTitle").textContent = hubContainerLabel(cur);
   }
 }
@@ -4811,6 +4814,8 @@ function hubRestore(st){
 function resetHubPanel(){
   hubModels = []; hubTotal = 0; hubQ = ""; hubPage = 1; hubSel = ""; hubDetail = null;
   const src = hubSources.find(s => s.id === hubSourceId);
+  // 加载失败的来源：原因常驻列表区，不用再等用户点一次检索才看见。
+  hubListErr = (src && src.error) ? src.error : "";
   if(src && src.error){
     $("#hubWrap").innerHTML = '<div class="empty">' + esc(src.error) + '</div>';
     $("#hubDetail").innerHTML = '<div class="empty">' + t("从左侧选择一个模型查看详情") + '</div>';
@@ -4856,7 +4861,7 @@ async function hubSearch(append){
   if(hubBusy) return;
   const wrapped = $("#hubWrap");
   if(!append){
-    hubQ = q; hubPage = 1; hubModels = []; hubTotal = 0;
+    hubQ = q; hubPage = 1; hubModels = []; hubTotal = 0; hubListErr = "";
     wrapped.innerHTML = '<div class="empty">' + t("检索中…") + '</div>';
   } else {
     hubPage++;
@@ -4890,7 +4895,8 @@ async function hubSearch(append){
     const msg = e && e.code === "offline"
       ? t("离线：连不上模型社区，检索和下载稍后再试。本地模型、加载与运行不受影响。")
       : e.message;
-    wrapped.innerHTML = (hubModels.length ? "" : '<div class="empty">' + esc(msg) + '</div>');
+    // 失败原因要留在列表区：toast 五秒就没了，之后页面看起来就像「点了没反应」。
+    hubListErr = msg;
     renderHubList();
     toast(msg, "err");
   } finally {
@@ -4934,7 +4940,8 @@ function renderHubList(){
   const foot = $("#hubFoot");
   keepScroll(() => {
   if(!hubModels.length){
-    wrap.innerHTML = '<div class="empty">' + t("输入关键词检索模型") + '</div>';
+    // 失败原因优先：没有结果可能是「真的没有」，也可能是根本没请求成功。
+    wrap.innerHTML = '<div class="empty">' + esc(hubListErr || t("输入关键词检索模型")) + '</div>';
     if(foot) foot.style.display = "none";
     return;
   }
@@ -5582,7 +5589,10 @@ function go(page, opts){
   // 详情页挂在本地模型下面，导航上保持「本地模型」高亮。
   const navPage = page === "model" ? "models" : page;
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("active", b.dataset.page === navPage));
-  // 仓库页的标题取容器名：容器叫什么叫什么，没容器时退回「模型仓库」。
+  // 仓库页的标题取容器名：容器叫什么叫什么；没有容器时整块页头都不显示——
+  // 那一页本来就只有一句「没有仓库容器」，再压一个标题和副标题就是两层空话。
+  const hubNoContainer = page === "hub" && !activeHubContainer();
+  $("#pageHead").hidden = hubNoContainer;
   $("#pageTitle").textContent = page === "hub" ? hubContainerLabel(activeHubContainer()) : t(PAGES[page][0]);
   $("#pageSub").textContent = t(PAGES[page][1]);
   if(page === "model") renderModelPage(dec(arg));

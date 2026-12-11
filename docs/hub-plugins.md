@@ -44,7 +44,7 @@ unionstudio-hub-modelscope-1.0.0.zip
 
 ## 安装
 
-**设置页安装（推荐）**：设置页「模型仓库插件」→「安装插件…」，选一个或多个 `.zip`，
+**设置页安装（推荐）**：设置页「模型插件」→「安装插件…」，选一个或多个 `.zip`，
 装完立即生效。一次选多个包时，某个包有问题只影响它自己，其余照装，失败原因按文件名逐条回显。
 同一个 `id` 再装一次就是升级，已填参数与停用状态原样保留。
 
@@ -63,6 +63,8 @@ unionstudio-hub-modelscope-1.0.0.zip
   设置页照常列出、参数可改，但仓库页不渲染它。
 - 仓库页按来源分面板：每个插件一个标签，各自的检索词、结果、选中仓库、滚动位置互相独立。
   加载失败的插件也留着标签，点开能看到失败原因；一个插件都没有时页面显示空态。
+- 详情页的「全部下载」只在来源声明了 `bulk` 能力时出现：一次把仓库文件全部提交到下载队列，
+  任务在左下浮层里、可逐条取消，关掉浮层再打开状态仍在；未声明 `bulk` 就没有入口。args/data 见 [plugin-api.md](plugin-api.md) 6.4。
 - 页面归属与来源描述的完整字段见 [plugin-api.md](plugin-api.md) 第 7 节。
 
 来源与容器的当前状态由 `GET /api/hub/sources` 返回：`containers`（容器列表）、
@@ -95,6 +97,7 @@ unionstudio-hub-modelscope-1.0.0.zip
 | `POST /api/hub/plugins/install` | `multipart/form-data`，字段名 `file`，可带多个包 |
 | `POST /api/hub/plugins/{id}/config` | 保存参数；留空或回传打码值表示沿用原值 |
 | `POST /api/hub/plugins/{id}/toggle` | `{"disabled":true}` 停用，`false` 启用 |
+| `POST /api/hub/plugins/{id}/op` | 把一次自定义动作转给插件执行（body `{op, …}`，只放行已加载且声明过的动作），细节见 [plugin-api.md](plugin-api.md) 6.3 |
 | `DELETE /api/hub/plugins/{id}` | 移除插件并删除 `plugins/` 下目录 |
 
 装完或删完立即重建来源、重新探测，不需要重启。
