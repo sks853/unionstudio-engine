@@ -75,7 +75,7 @@ curl http://localhost:8099/api/status
   "hub_offline": false,
   "hub_msg": "",
   "hub_source": "modelscope",
-  "hub_sources": [{ "id": "modelscope", "name": "魔塔社区", "kind": "builtin", "enabled": true, "capable": ["search", "files", "resolve"], "offline": false }],
+  "hub_sources": [{ "id": "modelscope", "name": "魔塔社区", "kind": "plugin", "enabled": true, "capable": ["search", "files", "resolve", "detail", "siblings", "logo"], "offline": false }],
   "runtime": { "path": "<运行时路径>", "name": "llama-server", "backend": "cuda", "version": "<版本号>", "ok": true, "err": "" }
 }
 ```
@@ -406,7 +406,7 @@ curl http://localhost:8099/api/status
 
 ### `GET /api/hub/sources`
 
-返回全部可用来源；界面的来源下拉和排查插件问题都用它。
+返回全部可用来源；界面的来源下拉和排查插件问题都用它。所有来源都是插件，`kind` 目前恒为 `plugin`。来源一个都没有时返回 `{"default":"","sources":[]}`，界面据此把检索区置为不可用。
 
 ```json
 {
@@ -415,7 +415,7 @@ curl http://localhost:8099/api/status
     {
       "id": "modelscope",
       "name": "魔塔社区",
-      "kind": "builtin",
+      "kind": "plugin",
       "enabled": true,
       "capable": ["search", "files", "resolve", "detail", "siblings", "logo"],
       "offline": false

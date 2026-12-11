@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -24,6 +25,16 @@ var (
 	commit  = "none"
 	builtAt = "unknown"
 )
+
+// defaultHubPluginExe 是随引擎发布的默认社区插件的文件名。
+// 只写文件名，不写路径：平台会先到引擎所在目录找，整目录搬走也不会失效。
+func defaultHubPluginExe() string {
+	name := "unionstudio-hub-modelscope"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return name
+}
 
 func main() {
 	var (
@@ -52,6 +63,13 @@ func main() {
 	}
 	if *listen != "" {
 		cfg.Listen = *listen
+	}
+	// 首次运行把随程序发布的默认社区插件（魔塔）写进配置。它就是个普通插件，
+	// 用户可以停用或删除；删掉之后不会再被加回来，模型库退回「没有可用来源」。
+	if config.SeedDefaultPlugin(&cfg, defaultHubPluginExe()) {
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			log.Printf("写入默认社区插件失败: %v", err)
+		}
 	}
 	if _, err := os.Stat(*cfgPath); os.IsNotExist(err) {
 		if err := config.Save(*cfgPath, cfg); err != nil {

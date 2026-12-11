@@ -58,8 +58,9 @@ USE（UnionStudioEngine）是 UnionStudio 的本地模型运行时：扫描本�
     │   └── sysproc_other.go   其他平台的等价实现
     ├── hub/                   模型社区（来源）
     │   ├── source.go          Source 接口、可选能力 Detailer、来源描述
-    │   ├── modelscope.go      内置魔塔来源
-    │   ├── plugin.go          外部插件来源：子进程 + JSON over stdio
+    │   ├── modelscope.go      魔塔的接口实现（被 cmd/hub-modelscope 复用）
+    │   ├── plugin.go          插件来源客户端：子进程 + JSON over stdio
+    │   ├── serve.go           插件服务端：一个 Go 来源二十行变成插件
     │   ├── registry.go        来源注册表与默认来源
     │   ├── hub.go             数据类型、下载队列（统一落盘与续传）
     │   ├── detail.go          仓库详情、量化聚合
@@ -74,7 +75,7 @@ USE（UnionStudioEngine）是 UnionStudio 的本地模型运行时：扫描本�
 ```
 
 新增一个模型社区**不需要动 Go 代码**：按 [hub-plugins.md](hub-plugins.md) 的协议写一个可执行程序，
-在设置页登记即可。只有两种情况才需要改这里：内置来源本身的行为要变，或者协议要加操作。
+在设置页登记即可。魔塔社区自己也是这么接的（`cmd/hub-modelscope`），没有编译进引擎的例外来源。
 
 来源之间只共享 `Source` 接口：检索、列文件、取直链。下载（`.part`、Range 续传、进度、落盘）
 统一在 `hub.go` 里做，所以插件作者不用管磁盘，也不会出现两个来源各自一套下载逻辑。
@@ -86,7 +87,7 @@ USE（UnionStudioEngine）是 UnionStudio 的本地模型运行时：扫描本�
 `main.go` 的顺序有意如此，改动时保持因果关系：
 
 1. 解析 `-listen` / `-config` / `-version`。`-version` 只打印版本与构建信息后退出。
-2. 定位配置文件：`-config` 指定，否则与可执行文件同目录的 `config.json`。
+2. 定位配置文件：`-config` 指定，否则与可执行文件同目录的 `config.json`。首次运行时把随包发布的魔塔社区插件写进配置（`config.SeedDefaultPlugin`），此后不再自动补，用户删掉就是删掉了。
 3. 读配置。文件不存在时写一份默认配置，方便直接手改。
 4. `-listen` 存在时覆盖内存里的值，不写回文件（临时改端口不该污染配置）。
 5. 校验 `llama_server` 是否落在授权目录，越界则清空并回写。
@@ -179,11 +180,16 @@ $v = (Get-Content VERSION -Raw).Trim()
 $c = (git rev-parse --short HEAD)
 $t = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 go build -trimpath -ldflags "-s -w -X main.version=$v -X main.commit=$c -X main.builtAt=$t" -o bin/unionstudio-engine.exe .
+# 随包发布的默认社区插件，和引擎放在同一目录
+go build -trimpath -ldflags "-s -w" -o bin/unionstudio-hub-modelscope.exe ./cmd/hub-modelscope
 ```
+
+上面是手写的等价命令；日常直接用 `pwsh -File scripts/build.ps1`，它会一次产出引擎与插件两个文件。
 
 - `-trimpath` 去掉构建机路径，产物里不带本机目录。
 - `-s -w` 去符号与调试信息，体积约 8 MB。
 - 版本、提交、构建时间通过 `-X` 注入 `main` 包的三个变量，`-version` 与导出文件的 `_export` 段都用它们。
+- 插件不需要注入版本：它只在 `describe` 里报能力，版本对平台没有意义。
 - 构建前先结束正在运行的旧进程，Windows 下运行中的可执行文件无法覆盖。
 - 产物只留在本工程 `bin/` 下，不要复制到其他工程的输出目录。
 

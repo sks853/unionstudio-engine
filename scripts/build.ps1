@@ -23,6 +23,14 @@ try {
 
     $size = [math]::Round((Get-Item "$OutDir/unionstudio-engine.exe").Length / 1MB, 2)
     Write-Host "完成: $OutDir/unionstudio-engine.exe  ($size MB)"
+
+    # 默认社区插件：和引擎放在同一个目录，由平台按文件名找到它。
+    # 它走的是和第三方插件完全相同的协议，编在引擎里会破坏「所有社区平等」这件事。
+    Write-Host "构建 unionstudio-hub-modelscope $version"
+    go build -trimpath -ldflags "-s -w" -o "$OutDir/unionstudio-hub-modelscope.exe" ./cmd/hub-modelscope
+    if ($LASTEXITCODE -ne 0) { throw "go build 插件失败" }
+    $psize = [math]::Round((Get-Item "$OutDir/unionstudio-hub-modelscope.exe").Length / 1MB, 2)
+    Write-Host "完成: $OutDir/unionstudio-hub-modelscope.exe  ($psize MB)"
 }
 finally {
     Pop-Location

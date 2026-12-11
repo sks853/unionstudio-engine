@@ -30,10 +30,14 @@ type Config struct {
 	// DownloadDir 是模型下载的落盘位置。留空就用 ModelDirs 的第一个目录；
 	// 填了就必须落在某个模型目录之下，否则下载会被拒绝（配置写错不该把文件丢到别处）。
 	DownloadDir string `json:"download_dir"`
-	// HubDefault 是默认模型库来源的 id；留空或指向不存在的来源时用内置魔塔。
+	// HubDefault 是默认模型库来源的 id；留空表示用来源列表的第一个，
+	// 用户把默认来源的插件删掉后就该是空的，不该硬指一个不存在的东西。
 	HubDefault string `json:"hub_default"`
-	// HubPlugins 是外部模型社区插件，按配置顺序排在内置来源之后。
+	// HubPlugins 是模型社区插件。随程序发布的默认社区也在这里，没有特权。
 	HubPlugins []HubPlugin `json:"hub_plugins"`
+	// HubSeeded 记录「默认社区插件是否已经写过一次」。
+	// 用户删掉它之后不再自动加回来——删一次、重启一次又冒出来，等于不给删。
+	HubSeeded bool `json:"hub_seeded"`
 }
 
 // HubPlugin 是一个外部模型库来源。平台按这份配置起子进程、走 JSON 协议，
@@ -115,6 +119,17 @@ func Load(path string) (Config, error) {
 	cfg.DownloadDir = strings.TrimSpace(raw.DownloadDir)
 	cfg.HubDefault = strings.TrimSpace(raw.HubDefault)
 	cfg.HubPlugins = raw.HubPlugins
+	cfg.HubSeeded = raw.HubSeeded
+	// 旧配置把魔搭令牌单独放在 modelscope_token；现在魔搭也是个插件，
+	// 令牌跟着插件条目走，读进来就搬过去，免得用户以为令牌还在生效。
+	if cfg.ModelScopeToken != "" {
+		for i := range cfg.HubPlugins {
+			if cfg.HubPlugins[i].ID == DefaultHubSource && cfg.HubPlugins[i].Token == "" {
+				cfg.HubPlugins[i].Token = cfg.ModelScopeToken
+			}
+		}
+		cfg.ModelScopeToken = ""
+	}
 	if raw.MaxInstances > 0 {
 		cfg.MaxInstances = raw.MaxInstances
 	}
@@ -188,14 +203,47 @@ func (c *Config) normalize() {
 	c.RuntimeDirs = cleanDirs(c.RuntimeDirs)
 	c.HubPlugins = cleanHubPlugins(c.HubPlugins)
 	c.HubDefault = strings.TrimSpace(c.HubDefault)
-	if c.HubDefault == "" || !hasHubPlugin(c.HubPlugins, c.HubDefault) {
-		// 指向不存在的插件时收敛到内置来源，避免状态页一直显示一个空来源。
-		c.HubDefault = DefaultHubSource
+	// 默认来源必须真实存在。指向一个不存在的插件就置空，由前端取列表第一个；
+	// 硬塞回某个固定来源会出现「下拉里选不到、状态栏却写着它」的矛盾。
+	if c.HubDefault != "" && !hasHubPlugin(c.HubPlugins, c.HubDefault) {
+		c.HubDefault = ""
 	}
 }
 
-// DefaultHubSource 是内置的默认模型库来源。
+// SeedDefaultPlugin 在首次运行时把随程序发布的默认社区插件写进配置。
+// 返回 true 表示配置有变化，调用方负责落盘。
+//
+// 用户删掉它之后不会再被加回来：HubSeeded 一旦置位就一直保持。
+func SeedDefaultPlugin(c *Config, exeName string) bool {
+	if c.HubSeeded {
+		return false
+	}
+	c.HubSeeded = true
+	if hasPluginID(c.HubPlugins, DefaultHubSource) {
+		return true
+	}
+	c.HubPlugins = append(c.HubPlugins, HubPlugin{
+		ID:         DefaultHubSource,
+		Name:       DefaultHubName,
+		Command:    exeName,
+		TimeoutSec: DefaultPluginTimeout,
+		Env:        map[string]string{},
+	})
+	if c.HubDefault == "" {
+		c.HubDefault = DefaultHubSource
+	}
+	return true
+}
+
+// DefaultHubSource 是随程序发布、默认启用的第一个模型社区插件的标识。
+// 它没有任何特权：删掉它，模型库就退化成「没有可用来源」，界面提示去设置里加。
 const DefaultHubSource = "modelscope"
+
+// DefaultHubName 是这个插件在界面上的展示名。
+const DefaultHubName = "魔塔社区"
+
+// DefaultPluginTimeout 是插件的默认超时（秒）。
+const DefaultPluginTimeout = 30
 
 // cleanHubPlugins 丢掉没有 id 或没有 command 的条目，并对 id 去重。
 // 手改坏的配置不该让整个模型库打不开，坏的那条跳过就行。
@@ -206,7 +254,7 @@ func cleanHubPlugins(in []HubPlugin) []HubPlugin {
 		p.ID = strings.TrimSpace(p.ID)
 		p.Name = strings.TrimSpace(p.Name)
 		p.Command = strings.TrimSpace(p.Command)
-		if p.ID == "" || p.Command == "" || p.ID == DefaultHubSource || seen[p.ID] {
+		if p.ID == "" || p.Command == "" || seen[p.ID] {
 			continue
 		}
 		// 环境变量里的 key 不能带 = 或空，直接滤掉这种明显写坏的项。
@@ -236,10 +284,18 @@ func cleanHubPlugins(in []HubPlugin) []HubPlugin {
 	return out
 }
 
-func hasHubPlugin(list []HubPlugin, id string) bool {
-	if id == DefaultHubSource {
-		return true
+// hasPluginID 只看条目在不在，不管停没停用；种子逻辑用它避免把停用的默认插件又加一份。
+func hasPluginID(list []HubPlugin, id string) bool {
+	for _, p := range list {
+		if p.ID == id {
+			return true
+		}
 	}
+	return false
+}
+
+// hasHubPlugin 判断某个标识是否在插件列表里且没被停用。
+func hasHubPlugin(list []HubPlugin, id string) bool {
 	for _, p := range list {
 		if p.ID == id && !p.Disabled {
 			return true
@@ -386,9 +442,6 @@ func (c Config) Validate() error {
 		if !validPluginID(p.ID) {
 			return fmt.Errorf("来源标识 %q 不合法：只能用字母、数字、下划线和短横线", p.ID)
 		}
-		if p.ID == DefaultHubSource {
-			return fmt.Errorf("来源标识 %s 是内置来源，请换一个", DefaultHubSource)
-		}
 		if strings.TrimSpace(p.Command) == "" {
 			return fmt.Errorf("来源 %s 没有填 command", p.ID)
 		}
@@ -396,8 +449,8 @@ func (c Config) Validate() error {
 			return fmt.Errorf("来源 %s 的超时请填 1..600 秒", p.ID)
 		}
 	}
-	// 默认来源指向被停用或不存在的插件不算错误：normalize 会把它收敛回内置来源，
-	// 停用一个插件不该连带让整次保存失败。
+	// 默认来源指向被停用或不存在的插件不算错误：normalize 会把它置空，
+	// 由前端选列表里的第一个；停用一个插件不该连带让整次保存失败。
 	return nil
 }
 

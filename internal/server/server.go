@@ -77,10 +77,10 @@ func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit
 	}
 }
 
-// buildSources 组装来源列表：内置魔塔永远在第一位，插件按配置顺序追加。
-// 插件探测失败不摘掉它，界面上能看到「哪条配置没加载起来」，改完保存即可生效。
+// buildSources 组装来源列表：全部来自配置里的插件，没有内置特权来源。
+// 停用的插件不加载；探测失败不摘掉它，界面上能看到「哪条配置没加载起来」，改完保存即可生效。
 func buildSources(cfg config.Config) []hub.Source {
-	srcs := []hub.Source{hub.New(cfg.ModelScopeToken)}
+	srcs := make([]hub.Source, 0, len(cfg.HubPlugins))
 	for _, p := range cfg.HubPlugins {
 		if p.Disabled {
 			continue
@@ -88,7 +88,7 @@ func buildSources(cfg config.Config) []hub.Source {
 		ps := hub.NewPluginSource(hub.PluginSpec{
 			ID:         p.ID,
 			Name:       p.Name,
-			Command:    p.Command,
+			Command:    resolvePluginCommand(p.Command),
 			Args:       p.Args,
 			Env:        p.Env,
 			Token:      p.Token,
@@ -101,6 +101,25 @@ func buildSources(cfg config.Config) []hub.Source {
 		srcs = append(srcs, ps)
 	}
 	return srcs
+}
+
+// resolvePluginCommand 让配置里只写文件名（如 unionstudio-hub-modelscope.exe）
+// 也能找到随程序一起发布的插件：先看引擎所在目录，找不到再交给 PATH。
+// 这样整个目录挪到别的机器上，插件路径不会失效。
+func resolvePluginCommand(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" || filepath.IsAbs(cmd) || strings.ContainsAny(cmd, `/\:`) {
+		return cmd
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return cmd
+	}
+	p := filepath.Join(filepath.Dir(exe), cmd)
+	if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		return p
+	}
+	return cmd
 }
 
 // DetectRuntimes 读取（或重新探测）本机运行时。force=false 时走缓存，
@@ -1663,7 +1682,11 @@ func (s *Server) applyConfig(in config.Config) (map[string]any, error) {
 	token := s.cfg.ModelScopeToken
 	oldListen := s.cfg.Listen
 	oldPlugins := append([]config.HubPlugin(nil), s.cfg.HubPlugins...)
+	seeded := s.cfg.HubSeeded
 	s.mu.Unlock()
+	// hub_seeded 是内部状态，只由首次运行写入。保存设置或导入配置都不该把它重置，
+	// 否则用户删掉的默认社区插件会在下次启动时又冒出来。
+	in.HubSeeded = seeded
 	// 前端拿到的是打码 token，原样回传时保留旧值。
 	if strings.Contains(in.ModelScopeToken, "***") {
 		in.ModelScopeToken = token

@@ -31,10 +31,11 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
 | `max_instances` | int | 0 | 0 表示不限；上限 64 |
 | `capacity_level` | string | `loose` | `none` / `loose` / `normal` / `cautious` / `strict` |
 | `load_timeout_sec` | int | 240 | 10–3600 |
-| `modelscope_token` | string | 空 | 可选，仅访问受限仓库时需要 |
+| `modelscope_token` | string | 空 | 已废弃：读入时自动搬到 `modelscope` 插件的 `token` 上，新的填写位置在设置页的插件条目里 |
 | `download_dir` | string | 空 | 空表示用 `model_dirs` 的第一个；填写时必须是模型目录之下的绝对路径 |
-| `hub_default` | string | `modelscope` | 默认模型库来源标识；指向被停用或不存在的来源时回退 `modelscope` |
-| `hub_plugins` | object[] | 空 | 外部模型社区插件，见下文与 [hub-plugins.md](hub-plugins.md) |
+| `hub_default` | string | `modelscope` | 默认模型库来源标识；指向被停用或不存在的来源时置空，由界面选列表第一个 |
+| `hub_plugins` | object[] | 空 | 模型社区插件（含随程序发布的魔塔），见下文与 [hub-plugins.md](hub-plugins.md) |
+| `hub_seeded` | bool | `false` | 内部状态：默认社区插件是否已写过一次。置位后删插件不会再被自动加回，不用手改 |
 
 ### `listen`
 
@@ -111,12 +112,23 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
 
 ### `hub_default` 与 `hub_plugins`
 
-模型仓库页的来源。内置来源固定是魔塔（`modelscope`），其它社区以插件形式追加：
+模型仓库页的来源全部是插件，没有内置特权来源。首次运行会自动写入随程序发布的魔塔社区插件：
 
 ```json
 {
   "hub_default": "modelscope",
+  "hub_seeded": true,
   "hub_plugins": [
+    {
+      "id": "modelscope",
+      "name": "魔塔社区",
+      "command": "unionstudio-hub-modelscope.exe",
+      "args": [],
+      "env": {},
+      "token": "",
+      "timeout_sec": 30,
+      "disabled": false
+    },
     {
       "id": "huggingface",
       "name": "Hugging Face",
@@ -131,11 +143,14 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
 }
 ```
 
-- `id` 只能用字母、数字、`_`、`-`，不能是 `modelscope`；重复的 `id` 只保留第一条。
+- `command` 只写文件名（不含路径分隔符）时，先到引擎所在目录找，找不到再交给 `PATH`。所以整个目录换位置不影响随包插件。
+- `id` 只能用字母、数字、`_`、`-`；重复的 `id` 只保留第一条。
 - `command` 为空或 `id` 为空的条目会被跳过，不会让整份配置失效。
 - `timeout_sec` 越界按 1–600 收敛。
-- `token` 与 `modelscope_token` 一样打码显示、原样回传时保留本机值；插件进程通过环境变量 `HUB_TOKEN` 拿到它。
-- `disabled` 为真时保留配置但不加载；停用当前默认来源时，`hub_default` 自动回退到 `modelscope`。
+- `token` 打码显示、原样回传时保留本机值；留空保存同样保留原值，改超时不会把凭据冲掉。插件进程通过环境变量 `HUB_TOKEN` 拿到它。
+- `disabled` 为真时保留配置但不加载；停用的插件不出现在仓库页的来源下拉里。
+- `hub_default` 指向被停用或已删除的插件时置空，界面自动选列表里的第一个。把所有插件删掉，仓库页就显示「没有可用来源」，本地功能不受影响。
+- `hub_seeded` 只由首次运行写入，保存设置与导入配置都沿用本机值；它保证「删掉的默认插件不会自己回来」。
 
 插件协议、各操作的请求/响应结构和私有仓库接入方式见 [hub-plugins.md](hub-plugins.md)。
 
@@ -158,7 +173,19 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
   "modelscope_token": "",
   "download_dir": "<模型根目录>/gguf",
   "hub_default": "modelscope",
-  "hub_plugins": []
+  "hub_seeded": true,
+  "hub_plugins": [
+    {
+      "id": "modelscope",
+      "name": "魔塔社区",
+      "command": "unionstudio-hub-modelscope.exe",
+      "args": [],
+      "env": {},
+      "token": "",
+      "timeout_sec": 30,
+      "disabled": false
+    }
+  ]
 }
 ```
 
