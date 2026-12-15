@@ -36,6 +36,7 @@
 | `timeout_sec` | 否 | int | 单次调用超时（秒）；缺省 30，夹到 1–600 | 稳定(v1) |
 | `capabilities` | 否 | string[] | 插件声明的能力名，见第 6 节 | 稳定(v1) |
 | `config` | 否 | Field[] | 需要用户填写的参数面板，见 1.3 | 稳定(v1) |
+| `contributes` | 否 | Contribution[] | 往平台已有页面插的块（插槽 v1），见 1.3.1 | 稳定(v1) |
 
 ### 1.3 `config` 参数项（Field）
 
@@ -47,6 +48,22 @@
 | `placeholder` / `hint` / `default` | 占位提示、控件说明、默认值 | 稳定(v1) |
 | `required` | 只渲染一个必填标记，平台不拦空值，校验在插件内做 | 稳定(v1) |
 | `options` | `select` 选项 `[{"value":"…","label":"…"}]`；无选项退回文本输入 | 稳定(v1) |
+
+### 1.3.1 插槽声明（`contributes`）
+
+`contributes` 是插件往平台已有页面里插的块（插槽 v1），元素为 `Contribution`：
+
+| 字段 | 说明 | 稳定性 |
+| --- | --- | --- |
+| `slot` | 插入位置：`dashboard.card`（全局面板 KPI 卡）/ `model.section`（模型详情底部区块） | 稳定(v1) |
+| `type` | 内容形态：`metric`（单数字）/ `kv`（键值表）/ `text`（一段文本） | 稳定(v1) |
+| `title` | 区块标题；空标题整条丢弃，超过 12 字符截断 | 稳定(v1) |
+| `op` | 取数据时调用的动作名，必须已在 `capabilities` 里声明 | 稳定(v1) |
+| `field` | `type=metric` 时取数值的字段名；该形态下必填 | 稳定(v1) |
+| `items` | `type=kv` 时列出要展示的键；非空才保留 | 稳定(v1) |
+| `unit` | 可选，数值单位 | 稳定(v1) |
+
+数量上限：每个插件 `dashboard.card` 最多 1 块、`model.section` 最多 2 块；校验不合格的单条静默丢弃，不影响插件安装。
 
 ### 1.4 配置如何进入进程
 
@@ -231,7 +248,7 @@
 | `app` | 预留，独立应用形态，本期不落地 | 预留 | 实验 |
 
 - 容器描述 `ContainerInfo`：`id`、`name`、`layout`、`loaded`、`error`；缺省 layout 为 `hub`。
-- 来源描述 `SourceInfo`：`id`、`name`、`kind`、`container`、`ui_mode`、`enabled`、`loaded`、`capable`、`offline`、`offline_msg`、`error`。
+- 来源描述 `SourceInfo`：`id`、`name`、`kind`、`container`、`ui_mode`、`enabled`、`loaded`、`capable`、`offline`、`offline_msg`、`contributes`、`error`。
 - `ui.mode=custom` 为实验：包可安装、配置可改，但本期不加载，来源/容器带未加载原因。
 - 容器与来源通过 `container` 字段按 id 关联；`ui.layout` 只决定容器页面用哪种渲染。
 
