@@ -36,6 +36,7 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
 | `hub_default` | string | `modelscope` | 默认模型库来源标识；指向被停用或不存在的来源时置空，由界面选列表第一个 |
 | `hub_plugins` | object[] | 空 | 模型社区插件（含随程序发布的魔塔），见下文与 [hub-plugins.md](hub-plugins.md) |
 | `hub_seeded` | bool | `false` | 内部状态：默认社区插件是否已写过一次。置位后删插件不会再被自动加回，不用手改 |
+| `hub_core_seeded` | bool | `false` | 内部状态：随包默认容器是否已写过一次。与 `hub_seeded` 分开记录，不用手改 |
 
 ### `listen`
 
@@ -143,7 +144,6 @@ UnionStudioEngine（下称 USE）只有一个配置文件，记录监听地址�
   "command": "python",
   "args": ["plugins/hf_hub.py"],
   "env": {},
-  "token": "",
   "timeout_sec": 30,
   "disabled": false
 }

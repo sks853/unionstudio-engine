@@ -82,6 +82,8 @@ POSIX 环境用 `make build`，开发时 `go run ./cmd/unionstudio-engine`。
 - [开发指南](docs/development.md)：架构、包职责、启动与请求链路、实例生命周期、扩展步骤与排查手册。
 - [接口说明](docs/http-api.md)：全部端点、参数、返回结构与错误码。
 - [配置说明](docs/configuration.md)：每个字段的类型、默认值与校验规则。
+- [插件接入入门](docs/hub-plugins.md)：模型社区插件的目录约定、打包与调试流程。
+- [插件协议](docs/plugin-api.md)：清单字段、插槽声明、请求/响应帧与错误码契约。
 
 ## 版本与发布
 

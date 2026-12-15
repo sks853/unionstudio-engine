@@ -10,6 +10,5 @@
   "max_instances": 3,
   "capacity_level": "loose",
   "load_timeout_sec": 240,
-  "modelscope_token": "",
   "download_dir": ""
 }
