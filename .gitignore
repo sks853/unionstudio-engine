@@ -21,3 +21,7 @@ recent.json
 # 编辑器
 .vscode/
 .idea/
+
+# 本地实验产物（Python 分类器实验、采集日志与数据包，不属 Go 引擎工程）
+modelscope-classifier/
+temp/
