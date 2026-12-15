@@ -1,6 +1,11 @@
 # 构建产物
 bin/
+/dist/
 *.exe
+
+# 本机运行实例（配置、日志、下载都在里面）
+/run/
+/logs/
 
 # 运行期数据（与 config.json 同目录，属本机状态，不入库）
 config.json
