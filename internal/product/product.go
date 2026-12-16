@@ -1,8 +1,8 @@
 // Package product 把 UnionStudioEngine 装到 UnionStudio 内核上。
 //
 // 引擎只提供接口与后台循环，壳、导航、设置、日志、插件页全部由内核渲染。
-// 产品页（模型库 / 模型仓库 / 运行时）在下一步随前端拆分一起注册，
-// 这一版先让引擎接口跑在内核里，页面只走内核自带的那几页。
+// 产品页（全局面板 / 运行时 / 本地模型 / 模型仓库）由 internal/ui 提供片段，
+// 设置页只在核心里追加「下载位置」与「配置导入导出」两块。
 package product
 
 import (
@@ -19,10 +19,11 @@ import (
 	"unionstudio-engine/internal/config"
 	"unionstudio-engine/internal/engine"
 	"unionstudio-engine/internal/server"
+	"unionstudio-engine/internal/ui"
 )
 
-// 内核里没有产品页时，首页落在日志：空面板只会让人以为控制台坏了。
-const landing = "/p/logs"
+// 首页落在全局面板：进来第一眼就是「现在有什么在跑、占了多少」。
+const landing = "/p/dash"
 
 // Options 是启动参数。两个配置文件各管一段：
 // config.json 归内核（监听、日志、插件、产品身份），engine.json 归引擎（模型目录、运行时、社区插件）。
@@ -49,6 +50,8 @@ func Run(opts Options) error {
 	mgr := engine.NewManager(engine.Runtime{}, cfg.MaxInstances, time.Duration(cfg.LoadTimeoutSec)*time.Second)
 	srv := server.New(opts.EnginePath, cfg, mgr, opts.Version, opts.Commit, opts.BuiltAt)
 	srv.AdoptRuntimes(runtimes)
+	// 界面上的地址归内核：跑在壳里时引擎自己的 listen 没有人监听，照它显示会误导。
+	srv.SetPublicListen(adminListen(opts.ConfigPath))
 
 	return platform.Run(platform.Options{
 		Name:       "UnionStudioEngine",
@@ -56,7 +59,9 @@ func Run(opts Options) error {
 		Commit:     opts.Commit,
 		BuildTime:  opts.BuiltAt,
 		ConfigPath: opts.ConfigPath,
-		Modules:    []httpserver.Module{engineModule{srv: srv, mgr: mgr}},
+		Modules:    []httpserver.Module{engineModule{srv: srv, mgr: mgr}, ui.AssetModule{}},
+		Pages:      ui.Pages(),
+		Dict:       ui.Dict(),
 	})
 }
 
@@ -111,6 +116,21 @@ func adopt(kernelPath, enginePath, listen string) error {
 		return err
 	}
 	return os.WriteFile(kernelPath, append(raw, '\n'), 0o644)
+}
+
+// adminListen 读内核配置里的 admin_listen；读不到就返回空，引擎退回自己的 listen。
+func adminListen(kernelPath string) string {
+	raw, err := os.ReadFile(kernelPath)
+	if err != nil {
+		return ""
+	}
+	var probe struct {
+		AdminListen string `json:"admin_listen"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return ""
+	}
+	return probe.AdminListen
 }
 
 // looksLikeEngineConfig 判断一份 JSON 是引擎的配置：有 listen 或 model_dirs 就算。

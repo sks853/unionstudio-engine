@@ -6,6 +6,7 @@
   "entry": "unionstudio-hub-modelscope.exe",
   "timeout_sec": 30,
   "kind": "repo-source",
+  "requires": ["hub"],
   "container": "hub",
   "capabilities": ["search", "files", "resolve", "detail", "siblings", "logo", "bulk"],
   "config": [

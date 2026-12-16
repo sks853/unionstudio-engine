@@ -36,6 +36,9 @@ type Server struct {
 
 	mu  sync.Mutex
 	cfg config.Config
+	// publicListen 是界面上该露出的地址。跑在内核里时监听归内核，
+	// 引擎自己的 listen 只是老形态的遗留值，照它显示会指向一个没人监听的端口。
+	publicListen string
 
 	mgr *engine.Manager
 	// hubs 是全部模型库来源：内置魔塔 + 配置里加载的外部社区插件。
@@ -85,11 +88,15 @@ func New(cfgPath string, cfg config.Config, mgr *engine.Manager, version, commit
 // buildSources 组装来源与容器：全部来自配置里的插件，没有内置特权来源。
 // 停用的插件不加载；探测失败不摘掉它，界面上能看到「哪条配置没加载起来」，改完保存即可生效。
 //
-// 容器（kind=repo-container）只读清单、不起进程：它只决定界面上有没有那一页，
-// 所以这里单独返回一份描述，和来源一起交给注册表，一次配置变更两边同时生效。
+// 插件是分层的：容器（第一层）只读清单、不起进程，它决定界面上有没有那一页；
+// 来源（第二层）挂在容器上，容器没装或没启用时来源不起进程，只留一条原因——
+// 让「装了来源却什么也没出现」有一个能读到的解释。
 func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) ([]hub.Source, []hub.ContainerInfo) {
 	srcs := make([]hub.Source, 0, len(cfg.HubPlugins))
 	containers := make([]hub.ContainerInfo, 0, 1)
+	// ready 记第一层此刻能不能用：装上了且没停用。第二层据此决定是否加载。
+	ready := make(map[string]bool, 2)
+	names := make(map[string]string, 2)
 	for _, p := range cfg.HubPlugins {
 		dir := packDir(p, cfgDir)
 		// 先读清单判断角色。清单读不出来时退回配置里记着的 kind（安装/种子时写过），
@@ -104,14 +111,37 @@ func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) ([]hub.So
 		if mErr == nil {
 			kind = m.Kind
 		}
+		if kind != hub.KindRepoContainer {
+			continue
+		}
+		c := hub.ReadContainer(p.ID, dir, p.Name)
+		if p.Disabled {
+			// 停用不是错误：容器留在列表里，只是不渲染页面。
+			c.Loaded = false
+			c.Error = ""
+		} else if c.Error != "" {
+			c.Loaded = false
+		}
+		containers = append(containers, c)
+		ready[p.ID] = !p.Disabled && c.Loaded
+		name := p.Name
+		if name == "" && mErr == nil {
+			name = m.Name
+		}
+		names[p.ID] = name
+	}
+	for _, p := range cfg.HubPlugins {
+		dir := packDir(p, cfgDir)
+		var m hub.Manifest
+		var mErr error
+		if dir != "" {
+			m, mErr = hub.ReadManifest(dir)
+		}
+		kind := p.Kind
+		if mErr == nil {
+			kind = m.Kind
+		}
 		if kind == hub.KindRepoContainer {
-			c := hub.ReadContainer(p.ID, dir, p.Name)
-			if p.Disabled {
-				// 停用不是错误：容器留在列表里，只是不渲染页面。
-				c.Loaded = false
-				c.Error = ""
-			}
-			containers = append(containers, c)
 			continue
 		}
 		if p.Disabled {
@@ -148,6 +178,11 @@ func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) ([]hub.So
 				srcs = append(srcs, ps)
 				continue
 			}
+			if need := unmetContainer(m, spec.Container, ready, names); need != "" {
+				ps.Block(need)
+				srcs = append(srcs, ps)
+				continue
+			}
 		}
 		// 探测只是问一句「你能干什么」，超时给短一点，别拖慢启动。
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -156,6 +191,25 @@ func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) ([]hub.So
 		srcs = append(srcs, ps)
 	}
 	return srcs, containers
+}
+
+// unmetContainer 返回「这层依赖没就绪」的原因；都就绪时返回空。
+// container 是清单里显式写的挂载点，requires 是通用依赖，两者都要满足。
+func unmetContainer(m hub.Manifest, container string, ready map[string]bool, names map[string]string) string {
+	want := append([]string(nil), m.Requires...)
+	if container != "" {
+		want = append(want, container)
+	}
+	for _, id := range want {
+		if id == "" || ready[id] {
+			continue
+		}
+		if names[id] != "" {
+			return "依赖的仓库容器没有就绪：" + names[id]
+		}
+		return "依赖的仓库容器没有就绪：" + id
+	}
+	return ""
 }
 
 // packDir 把配置里的插件目录解析成绝对路径；命令式条目返回空。
@@ -377,7 +431,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"version":       s.version,
 		"commit":        s.commit,
 		"build_time":    s.builtAt,
-		"listen":        cfg.Listen,
+		"listen":        s.publicAddr(cfg.Listen),
 		"uptime_sec":    int(time.Since(s.started).Seconds()),
 		"model_dirs":    cfg.ModelDirs,
 		"download_dir":  cfg.DownloadDir,
@@ -1605,7 +1659,7 @@ func (s *Server) handleExportConfig(w http.ResponseWriter, r *http.Request) {
 			BuiltAt:      s.builtAt,
 			ExportedAt:   now.UTC().Format(time.RFC3339),
 			ConfigSchema: ExportSchema,
-			Listen:       cfg.Listen,
+			Listen:       s.publicAddr(cfg.Listen),
 		},
 		Config: cfg,
 	}
@@ -2020,4 +2074,22 @@ func writeHubErr(w http.ResponseWriter, err error) {
 		code = "offline"
 	}
 	writeJSON(w, status, map[string]any{"error": err.Error(), "code": code})
+}
+
+// SetPublicListen 告诉引擎「界面上的地址是谁」：内核装配时把 admin_listen 传进来。
+func (s *Server) SetPublicListen(addr string) {
+	s.mu.Lock()
+	s.publicListen = strings.TrimSpace(addr)
+	s.mu.Unlock()
+}
+
+// publicAddr 优先用内核给的地址，没给（老形态）才用引擎配置里的 listen。
+func (s *Server) publicAddr(fallback string) string {
+	s.mu.Lock()
+	v := s.publicListen
+	s.mu.Unlock()
+	if v != "" {
+		return v
+	}
+	return fallback
 }

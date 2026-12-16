@@ -46,6 +46,9 @@ type Manifest struct {
 	Kind string `json:"kind"`
 	// Container 是这个来源要挂到哪个容器；只对 kind=repo-source 有意义。
 	Container string `json:"container"`
+	// Requires 是这份插件依赖的其它插件 id。第一层（仓库容器）没有依赖，
+	// 第二层（来源）依赖容器：容器没装、没启用，来源就不该被拉起来。
+	Requires []string `json:"requires"`
 	// UI 声明界面形态；本期只认 declarative。
 	UI ManifestUI `json:"ui"`
 	// Entry 是包内可执行文件的相对路径（Windows 上通常带 .exe）。

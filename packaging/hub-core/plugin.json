@@ -3,5 +3,6 @@
   "name": "模型仓库",
   "version": "1.0.0",
   "kind": "repo-container",
+  "requires": [],
   "ui": { "mode": "declarative", "layout": "hub" }
 }

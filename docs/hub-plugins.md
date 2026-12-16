@@ -28,6 +28,7 @@ unionstudio-hub-modelscope-1.0.0.zip
   "description": "检索模型、查看文件并下载到模型目录。",
   "entry": "unionstudio-hub-modelscope.exe",
   "kind": "repo-source",
+  "requires": ["hub"],
   "container": "hub",
   "capabilities": ["search", "files", "resolve"],
   "config": [
@@ -39,6 +40,7 @@ unionstudio-hub-modelscope-1.0.0.zip
 - `id`：仅字母、数字、`_`、`-`，1–64 字符，决定解压目录名与接口参数。
 - `entry`：包内可执行文件相对路径；`kind=repo-container`（页面容器）可省略。
 - `kind`：`repo-source`（来源，缺省）/ `repo-container`（页面容器）/ `app`（预留）。
+- `requires`：依赖的插件 id 列表。第二层（来源）写容器 id，容器没就绪就不加载它。
 - 全部字段、校验规则与配置项控件类型见 [plugin-api.md](plugin-api.md) 第 1 节。
 - 包内上限：2000 个文件、解压后 512 MB、清单 1 MB。
 
@@ -57,10 +59,15 @@ unionstudio-hub-modelscope-1.0.0.zip
 
 ## 仓库页：容器与来源
 
-- **容器**（`kind=repo-container`）代表平台上的一个页面，只读清单、不起进程。
-  没有容器就没有对应仓库页；来源装着也不显示，直到把容器装回来。随包的 `hub` 容器就是现有仓库页。
-- **来源**（`kind=repo-source`）通过 `container` 挂到某个容器下。容器缺失或未加载时，
-  设置页照常列出、参数可改，但仓库页不渲染它。
+插件分两层，依赖只能从下往上：
+
+- **第一层：容器**（`kind=repo-container`）代表平台上的一个页面，只读清单、不起进程。
+  没有容器就没有对应仓库页。随包的 `hub`（模型仓库）就是这一层，清单里 `requires` 为空。
+- **第二层：来源**（`kind=repo-source`）挂在容器下，用 `container` 指定挂载点，
+  并在 `requires` 里列出依赖的第一层插件 id（魔搭写的是 `"requires": ["hub"]`）。
+  容器没装、被停用或清单读不出来时，来源**不会起进程**：卡片上直接给原因
+  「依赖的仓库容器没有就绪：模型仓库」，参数仍可改，把容器装回来并启用就自动恢复。
+- 安装入口就在仓库页底部「模型插件」：先装容器，再装来源。
 - 仓库页按来源分面板：每个插件一个标签，各自的检索词、结果、选中仓库、滚动位置互相独立。
   加载失败的插件也留着标签，点开能看到失败原因；一个插件都没有时页面显示空态。
 - 详情页的「全部下载」只在来源声明了 `bulk` 能力时出现：一次把仓库文件全部提交到下载队列，
