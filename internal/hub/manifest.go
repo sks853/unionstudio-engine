@@ -51,6 +51,9 @@ type Manifest struct {
 	Requires []string `json:"requires"`
 	// UI 声明界面形态；本期只认 declarative。
 	UI ManifestUI `json:"ui"`
+	// Page 是容器包内自带的页面（HTML 片段，相对路径）。容器在包里带页面时，
+	// 平台只提供挂载点与接口，页面长什么样由容器决定；留空则用平台缺省布局。
+	Page string `json:"page"`
 	// Entry 是包内可执行文件的相对路径（Windows 上通常带 .exe）。
 	Entry string   `json:"entry"`
 	Args  []string `json:"args"`
@@ -164,6 +167,16 @@ func (m *Manifest) normalize() {
 		m.UI.Mode = UIModeDeclarative
 	}
 	m.UI.Layout = strings.ToLower(strings.TrimSpace(m.UI.Layout))
+	// 页面只认包内相对路径 + .html：它会原样进浏览器，不能让清单指向别处的文件。
+	if p := strings.TrimSpace(m.Page); p != "" {
+		ok := !filepath.IsAbs(p) && !strings.Contains(p, "..") &&
+			strings.EqualFold(filepath.Ext(p), ".html")
+		if ok {
+			m.Page = filepath.ToSlash(p)
+		} else {
+			m.Page = ""
+		}
+	}
 	if m.TimeoutSec <= 0 {
 		m.TimeoutSec = 30
 	}

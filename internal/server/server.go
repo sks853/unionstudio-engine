@@ -164,6 +164,8 @@ func buildSources(cfg config.Config, cfgDir string, dl *hub.Downloads) ([]hub.So
 			spec.UIMode = m.UI.Mode
 			// 插槽声明随来源描述交给界面；界面没有这份元数据就无法插入任何东西。
 			spec.Contributes = m.Contributes
+			// 包里带了视图就告诉界面：这一家的结果由它自己画。
+			spec.View = hub.HasView(dir)
 		}
 		ps := hub.NewPluginSource(spec)
 		// 每个插件挂一条只属于自己的宿主通道：插件经它提交下载、查自己的任务，
@@ -330,6 +332,9 @@ func (s *Server) routeDefs() []routeDef {
 		{http.MethodDelete, "/api/instances/{id}", s.handleRemove},
 		{http.MethodGet, "/api/instances/{id}/logs", s.handleLogs},
 		{http.MethodGet, "/api/hub/sources", s.handleHubSources},
+		// 页面归插件：容器包里带 page.html 时，界面从这里取它；来源带视图时从这里取 view.js。
+		{http.MethodGet, "/api/hub/page", s.handleHubPage},
+		{http.MethodGet, "/api/hub/view/{id}/{name}", s.handleHubView},
 		{http.MethodGet, "/api/hub/plugins", s.handlePluginsList},
 		{http.MethodPost, "/api/hub/plugins/install", s.handlePluginInstall},
 		{http.MethodDelete, "/api/hub/plugins/{id}", s.handlePluginRemove},
@@ -780,6 +785,14 @@ func (s *Server) handleSetFavorite(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(body.Path) == "" {
 		writeErr(w, http.StatusBadRequest, "path 不能为空")
 		return
+	}
+	// 收藏记的是「这个文件现在还在」：路径写错或模型被删掉的记录一旦存进去，
+	// 列表里会多一条点不开的条目，统计也跟着虚高。
+	if body.On {
+		if st, err := os.Stat(body.Path); err != nil || st.IsDir() {
+			writeErr(w, http.StatusBadRequest, "模型文件不存在，不能收藏")
+			return
+		}
 	}
 	paths, err := s.favs.Set(body.Path, body.On)
 	if err != nil {

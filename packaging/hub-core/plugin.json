@@ -4,5 +4,6 @@
   "version": "1.0.0",
   "kind": "repo-container",
   "requires": [],
+  "page": "page.html",
   "ui": { "mode": "declarative", "layout": "hub" }
 }

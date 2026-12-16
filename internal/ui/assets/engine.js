@@ -2066,11 +2066,20 @@ async function api(path, opts){
   if(!r.ok){ const e = new Error(j.error || ("HTTP " + r.status)); e.code = j.code || ""; throw e; }
   return j;
 }
+// 提示条自己带容器：壳子里没有 #toasts 时不能因为找不到父节点把整段操作打断，
+// 否则「目录为空」这种小错会变成一句 JS 异常，用户看不到任何原因。
 function toast(msg, kind){
+  let box = $("#toasts");
+  if(!box){
+    box = document.createElement("div");
+    box.id = "toasts";
+    box.className = "toasts";
+    document.body.appendChild(box);
+  }
   const el = document.createElement("div");
   el.className = "toast " + (kind||"");
   el.textContent = msg;
-  $("#toasts").appendChild(el);
+  box.appendChild(el);
   setTimeout(()=>el.remove(), 5000);
 }
 
@@ -4054,6 +4063,45 @@ let hubNavReady = false, hubSig = "";
 // ReferenceError，切换和记忆会一起失效。
 let hubTotal = 0, hubQ = "", hubPage = 1, hubSel = "", hubDetail = null, hubBusy = false, hubListErr = "";
 const hubPanels = new Map();
+// hubPageLoaded 表示容器自带的页面已经挂上了；hubViews 是各来源自带的视图（view.js）。
+// 页面属于容器、结果区属于来源，平台这两样都只负责挂载和转发。
+let hubPageLoaded = false;
+const hubViews = {};
+
+// ensureHubPage 取容器自带的页面并挂到 #hubMount。
+// 容器没带页面、或这一页根本没容器时返回 false，页面只剩平台那句空态说明。
+async function ensureHubPage(){
+  if(hubPageLoaded) return true;
+  const box = $("#hubMount");
+  if(!box) return false;
+  try {
+    const j = await api("/api/hub/page");
+    box.innerHTML = j && j.page ? j.page : "";
+    hubPageLoaded = !!box.querySelector("#hubBody");
+  } catch(e){
+    box.innerHTML = "";
+    hubPageLoaded = false;
+  }
+  // 页面是插件写的，文案里带的 data-i18n 要跟当前语言再对一次。
+  applyI18n();
+  return hubPageLoaded;
+}
+
+// loadHubViews 取来源自带的结果视图。视图脚本只定义一个 renderItem(m)，
+// 拿到的就是这个仓库对象；要更多数据一律走平台接口，不直连别家。
+async function loadHubViews(){
+  const list = hubVisibleSources().filter(s => s.view && hubViews[s.id] === undefined);
+  for(const s of list){
+    try {
+      const r = await fetch("/api/hub/view/" + encodeURIComponent(s.id) + "/view.js", {cache: "no-store"});
+      if(!r.ok){ hubViews[s.id] = null; continue; }
+      const code = await r.text();
+      // 视图跑在页面里，所以只给它一个返回值：函数自己不能碰 DOM 之外的任何东西。
+      const fn = new Function(code + "\n;return typeof renderItem === 'function' ? renderItem : null;")();
+      hubViews[s.id] = typeof fn === "function" ? {item: fn} : null;
+    } catch(e){ hubViews[s.id] = null; }
+  }
+}
 
 // hubSrcParam 返回拼接在接口地址后面的来源参数；没选来源时不带。
 function hubSrcParam(sep){
@@ -4111,6 +4159,11 @@ function applyHubSources(j){
   }
   applyHubNav();
   renderHubView();
+  // 页面可能刚被装上（在别的窗口装了容器）：挂上再画一次，不然只能看到空态。
+  // 没有容器时不去要页面：那一页本来就不该有正文，少一次没意义的 404。
+  if(!hubPageLoaded && activeHubContainer()) ensureHubPage().then(renderHubView);
+  // 来源自带视图的，把结果区交给它：视图没到之前先按容器缺省样式画。
+  loadHubViews().then(() => { if($("#hubWrap")) renderHubList(); });
   // 来源清单变了，插槽声明也可能变了（装上、停用、删除）：立刻对齐一次。
   refreshSlots();
 }
@@ -4150,6 +4203,9 @@ function hubVisibleSources(){
 function showHubBlock(which){
   const map = [["#hubBody", "body"], ["#hubNone", "none"], ["#hubEmpty", "empty"], ["#hubErr", "err"]];
   map.forEach(([sel, name]) => { const el = $(sel); if(el) el.hidden = name !== which; });
+  // 挂载点是容器的地盘：没有加载成功的容器时整块藏起来，别留一段空白。
+  const mount = $("#hubMount");
+  if(mount) mount.hidden = which === "none";
 }
 
 // renderHubView 决定这一页现在该长什么样：
@@ -4217,12 +4273,15 @@ function hubSnapshot(){
 function hubRestore(st){
   hubModels = st.models || []; hubTotal = st.total || 0; hubQ = st.q || "";
   hubPage = st.page || 1; hubSel = st.sel || ""; hubDetail = st.detail || null;
-  $("#hubWrap").innerHTML = st.wrap;
-  $("#hubDetail").innerHTML = st.detailHTML;
-  $("#hubFoot").innerHTML = st.foot || "";
-  $("#hubFoot").style.display = st.footShow ? "" : "none";
-  $("#hubQuery").value = st.query || "";
-  $("#hubGGUF").checked = !!st.gguf;
+  // 页面由容器提供，可能还没挂上：取不到节点就先只落状态，挂上后会重画。
+  if($("#hubWrap")) $("#hubWrap").innerHTML = st.wrap;
+  if($("#hubDetail")) $("#hubDetail").innerHTML = st.detailHTML;
+  if($("#hubFoot")){
+    $("#hubFoot").innerHTML = st.foot || "";
+    $("#hubFoot").style.display = st.footShow ? "" : "none";
+  }
+  if($("#hubQuery")) $("#hubQuery").value = st.query || "";
+  if($("#hubGGUF")) $("#hubGGUF").checked = !!st.gguf;
   st("#hubPill", st.pill || t("未检索"));
 }
 
@@ -4231,18 +4290,19 @@ function resetHubPanel(){
   const src = hubSources.find(s => s.id === hubSourceId);
   // 加载失败的来源：原因常驻列表区，不用再等用户点一次检索才看见。
   hubListErr = (src && src.error) ? src.error : "";
+  const wrap = $("#hubWrap"), detail = $("#hubDetail"), foot = $("#hubFoot");
+  if(!wrap) return; // 页面还没挂上：等 ensureHubPage 回来会重画。
   if(src && src.error){
-    $("#hubWrap").innerHTML = '<div class="empty">' + esc(src.error) + '</div>';
-    $("#hubDetail").innerHTML = '<div class="empty">' + t("从左侧选择一个模型查看详情") + '</div>';
+    wrap.innerHTML = '<div class="empty">' + esc(src.error) + '</div>';
+    if(detail) detail.innerHTML = '<div class="empty">' + t("从左侧选择一个模型查看详情") + '</div>';
     st("#hubPill", t("加载失败"));
   } else {
-    $("#hubWrap").innerHTML = '<div class="empty">' + t("输入关键词检索模型") + '</div>';
-    $("#hubDetail").innerHTML = '<div class="empty">' + t("从左侧选择一个模型查看详情") + '</div>';
+    wrap.innerHTML = '<div class="empty">' + t("输入关键词检索模型") + '</div>';
+    if(detail) detail.innerHTML = '<div class="empty">' + t("从左侧选择一个模型查看详情") + '</div>';
     st("#hubPill", t("未检索"));
   }
-  $("#hubFoot").innerHTML = "";
-  $("#hubFoot").style.display = "none";
-  $("#hubQuery").value = "";
+  if(foot){ foot.innerHTML = ""; foot.style.display = "none"; }
+  if($("#hubQuery")) $("#hubQuery").value = "";
 }
 
 function restoreHubPanel(id){
@@ -4271,7 +4331,9 @@ function hubOnlyGguf(){
 // 检索魔搭：分页参数走后端 snake_case 的 page/page_size，size 上限 50。
 // append=true 时接着加载下一页，用于「加载更多」。
 async function hubSearch(append){
-  const q = $("#hubQuery").value.trim();
+  const inp = $("#hubQuery");
+  if(!inp) return; // 页面还没挂上
+  const q = inp.value.trim();
   if(!q){ toast(t("请输入关键词"),"err"); return; }
   if(hubBusy) return;
   const wrapped = $("#hubWrap");
@@ -4353,6 +4415,7 @@ function famLabel(rep){
 function renderHubList(){
   const wrap = $("#hubWrap");
   const foot = $("#hubFoot");
+  if(!wrap) return; // 页面还没挂上（容器页面是异步取的）
   keepScroll(() => {
   if(!hubModels.length){
     // 失败原因优先：没有结果可能是「真的没有」，也可能是根本没请求成功。
@@ -4366,9 +4429,9 @@ function renderHubList(){
     const dl = Math.max(...g.list.map(x=>x.downloads||0));
     const likes = Math.max(...g.list.map(x=>x.likes||0));
     const when = g.list.map(x=>x.last_modified).filter(Boolean).sort().pop();
-    return `
-    <div class="hub-item ${g.sel?"active":""}" data-id="${esc(rep.id)}" onclick="openHubDetail(dec('${enc(rep.id)}'))">
-      <div class="hub-avatar" data-owner="${escAttr((rep.id||"").split("/")[0] || "?")}" data-letter="${escAttr((rep.id||"?").slice(0,1).toUpperCase())}">${esc((rep.id||"?").slice(0,1).toUpperCase())}</div>
+    // 来源带视图时，这一列交给它的 renderItem 画；没有视图就用容器的缺省排版。
+    const view = hubViews[hubSourceId];
+    const main = (view && typeof view.item === "function") ? view.item(rep, g) : `
       <div class="hub-item-main">
         <div class="hub-item-title"><span class="name">${esc(famLabel(rep))}</span>
           ${g.list.length>1?`<span class="hub-ver">${t("{n} 个版本", {n: g.list.length})}</span>`:""}
@@ -4380,7 +4443,11 @@ function renderHubList(){
           ${relTime(when) !== "—" ? `<span>${relTime(when)}</span>` : ""}
         </div>
         ${capTags(rep.tags).filter(c=>c.label!=="GGUF").length ? `<div class="hub-caps">${capTags(rep.tags).filter(c=>c.label!=="GGUF").map(c=>`<span>${c.icon} ${c.label}</span>`).join("")}</div>` : ""}
-      </div>
+      </div>`;
+    return `
+    <div class="hub-item ${g.sel?"active":""}" data-id="${esc(rep.id)}" onclick="openHubDetail(dec('${enc(rep.id)}'))">
+      <div class="hub-avatar" data-owner="${escAttr((rep.id||"").split("/")[0] || "?")}" data-letter="${escAttr((rep.id||"?").slice(0,1).toUpperCase())}">${esc((rep.id||"?").slice(0,1).toUpperCase())}</div>
+      ${main}
     </div>`;
   }).join("");
   if(foot){
@@ -5029,12 +5096,15 @@ function go(page, opts){
   }
   if(PAGE === "hub"){
     await refreshAll();
+    // 页面归容器：loadHubSources 拿到容器后才去取它包里的页面，再按结果画。
     loadHubSources();
     loadPlugins();
     const sp = new URLSearchParams(location.search);
+    // 页面来自容器，晚一步到：等它挂上再填检索词，不然节点还不存在。
+    for(let i = 0; i < 30 && !hubPageLoaded && activeHubContainer(); i++) await new Promise(r => setTimeout(r, 100));
     if(sp.get("gguf") === "1" && $("#hubGGUF")) $("#hubGGUF").checked = true;
     const q0 = sp.get("q");
-    if(q0){ $("#hubQuery").value = q0; hubSearch(); }
+    if(q0 && $("#hubQuery")){ $("#hubQuery").value = q0; hubSearch(); }
   }
 })();// 轮询是自适应的：有实例正在加载时 700ms 一次，让百分比跟得上真实阶段；
 // 空闲时退回 2s，不空烧 CPU 和日志。

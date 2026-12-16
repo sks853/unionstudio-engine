@@ -1,7 +1,6 @@
 package hub
 
 // 容器：平台上的一个「页面」。它只由清单声明，不跑进程。
-//
 // 为什么要有容器：以前「模型仓库」是写死在导航里的，装一个来源插件就自动出现。
 // 那等于平台替用户决定了界面上有什么。现在页面也由插件声明（kind=repo-container），
 // 没有容器就没有这一页——来源插件装着也不显示，直到有人把容器装回来。
@@ -21,7 +20,10 @@ type ContainerInfo struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Layout string `json:"layout"`
-	Loaded bool   `json:"loaded"`
+	// Page 表示容器包里带了自己的页面：有它时这一页由插件提供，
+	// 宿主只给挂载点和 /api/hub/* 接口。
+	Page   bool `json:"page"`
+	Loaded bool `json:"loaded"`
 	Error  string `json:"error"`
 }
 
@@ -54,6 +56,7 @@ func ReadContainer(id, dir, name string) ContainerInfo {
 		c.Error = reason
 		return c
 	}
+	c.Page = PageExists(dir)
 	c.Loaded = true
 	return c
 }

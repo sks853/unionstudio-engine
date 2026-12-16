@@ -6,9 +6,11 @@
 package product
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -41,6 +43,9 @@ func Run(opts Options) error {
 	if err := adopt(opts.ConfigPath, opts.EnginePath, opts.Listen); err != nil {
 		return err
 	}
+	// 仓库页归容器插件：老版本装过容器、包里没有 page.html 的，从随包的容器包补一份。
+	// 只补缺的那一个文件，不覆盖用户可能自己换过的清单。
+	healContainerPage(filepath.Dir(opts.EnginePath))
 	cfg, err := config.Load(opts.EnginePath)
 	if err != nil {
 		return fmt.Errorf("读取引擎配置失败: %w", err)
@@ -116,6 +121,46 @@ func adopt(kernelPath, enginePath, listen string) error {
 		return err
 	}
 	return os.WriteFile(kernelPath, append(raw, '\n'), 0o644)
+}
+
+// healContainerPage 给已经装好的容器补上页面文件。
+//
+// 页面从「平台写死」改成「容器自带」以后，老安装里的 plugins/hub/ 只有一份清单，
+// 页面会空着。这里从随包的 hub-core.zip 里只取 page.html 补进去，清单不动：
+// 用户可能自己改过名字或版本，不该被覆盖。
+func healContainerPage(cfgDir string) {
+	dir := filepath.Join(cfgDir, "plugins", "hub")
+	if _, err := os.Stat(filepath.Join(dir, "plugin.json")); err != nil {
+		return // 没装容器，不补：页面只在有容器时才有意义。
+	}
+	if _, err := os.Stat(filepath.Join(dir, "page.html")); err == nil {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	zr, err := zip.OpenReader(filepath.Join(filepath.Dir(exe), "packaging", "hub-core.zip"))
+	if err != nil {
+		return
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if filepath.ToSlash(f.Name) != "page.html" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return
+		}
+		raw, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			return
+		}
+		_ = os.WriteFile(filepath.Join(dir, "page.html"), raw, 0o644)
+		return
+	}
 }
 
 // adminListen 读内核配置里的 admin_listen；读不到就返回空，引擎退回自己的 listen。

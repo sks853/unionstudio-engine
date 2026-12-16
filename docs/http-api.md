@@ -43,7 +43,7 @@ curl http://localhost:8099/api/status
 | 收藏 | `GET /api/models/favorites`、`POST /api/models/favorites` |
 | 运行时 | `GET /api/runtimes`、`POST /api/runtimes/select` |
 | 实例 | `GET /api/instances`、`POST /api/instances`、`POST /api/instances/batch`、`DELETE /api/instances/{id}`、`GET /api/instances/{id}/logs` |
-| 模型仓库 | `GET /api/hub/sources`、`GET /api/hub/search`、`GET /api/hub/detail`、`GET /api/hub/files`、`GET /api/hub/siblings`、`GET /api/hub/logo` |
+| 模型仓库 | `GET /api/hub/sources`、`GET /api/hub/page`、`GET /api/hub/view/{id}/view.js`、`GET /api/hub/search`、`GET /api/hub/detail`、`GET /api/hub/files`、`GET /api/hub/siblings`、`GET /api/hub/logo` |
 | 社区插件 | `GET /api/hub/plugins`、`POST /api/hub/plugins/install`、`POST /api/hub/plugins/{id}/config`、`POST /api/hub/plugins/{id}/toggle`、`DELETE /api/hub/plugins/{id}` |
 | 下载 | `GET /api/hub/downloads`、`POST /api/hub/downloads`、`POST /api/hub/downloads/{id}/cancel`、`POST /api/hub/downloads/{id}/delete`、`DELETE /api/hub/downloads` |
 | 配置 | `GET /api/config`、`POST /api/config`、`GET /api/config/export`、`POST /api/config/import` |
@@ -413,7 +413,7 @@ curl http://localhost:8099/api/status
 {
   "default": "modelscope",
   "containers": [
-    { "id": "hub", "name": "模型仓库", "layout": "hub", "loaded": true, "error": "" }
+    { "id": "hub", "name": "模型仓库", "layout": "hub", "page": true, "loaded": true, "error": "" }
   ],
   "sources": [
     {
@@ -422,7 +422,8 @@ curl http://localhost:8099/api/status
       "kind": "repo-source",
       "enabled": true,
       "capable": ["search", "files", "resolve", "detail", "siblings", "logo"],
-      "offline": false
+      "offline": false,
+      "view": true
     },
     {
       "id": "huggingface",
@@ -439,6 +440,21 @@ curl http://localhost:8099/api/status
 
 `enabled` 为假时 `error` 说明哪里配错了。`capable` 是这个来源支持的操作：只有
 `search`/`files`/`resolve` 是必须的，`detail`/`siblings`/`logo` 缺了只影响详情页的增强展示。
+`page` 表示容器包里带了自己的页面，`view` 表示来源包里带了自己的结果视图。
+
+### `GET /api/hub/page?container=`
+
+取容器自带的页面（HTML 片段），界面把它挂进仓库页的挂载点。不带 `container` 时取第一个可用容器；
+没有容器或容器没有页面返回 404 与 `{"error": "容器没有自带页面"}`，界面退回空态。
+
+```json
+{ "id": "hub", "page": "<div class=\"hub-tabs\" id=\"hubTabs\"></div>…" }
+```
+
+### `GET /api/hub/view/{id}/view.js`
+
+取来源插件自带的结果视图脚本（`view/view.js`），以 `text/javascript` 原样返回；
+插件没带视图时 404。只放行 `view.js` 这一个名字。
 
 ### 社区插件管理
 

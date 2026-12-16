@@ -71,6 +71,9 @@ type SourceInfo struct {
 	// Contributes 是插件往平台页面里插的块；没有就不出现这个字段，
 	// 界面据此决定要不要为它建容器（没有就不建，DOM 与之前一致）。
 	Contributes []Contribution `json:"contributes,omitempty"`
+	// View 表示插件包里带了自己的结果视图（view/view.js）：
+	// 容器页面把这批结果交给它画，没带的走容器的缺省样式。
+	View bool `json:"view,omitempty"`
 	// Error 只在插件加载失败时出现，说明改哪一行配置能修好。
 	Error string `json:"error,omitempty"`
 }

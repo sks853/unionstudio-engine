@@ -243,14 +243,29 @@
 
 | kind | 行为 | 是否起进程 | 稳定性 |
 | --- | --- | --- | --- |
-| `repo-container` | 只读清单拿 `name` / `version` / `ui.layout`，代表平台上的一个页面；没有容器就没有对应仓库页，来源装着也不显示 | 否 | 稳定(v1) |
-| `repo-source` | 一个模型库来源，按 `container` 挂到某个容器下；容器缺失或未加载时，设置页照常列出、参数可改，但页面不渲染 | 是 | 稳定(v1) |
+| `repo-container` | 只读清单拿 `name` / `version` / `ui.layout` / `page`，代表平台上的一个页面；页面可以由包里带（见 7.1）；没有容器就没有对应仓库页，来源装着也不显示 | 否 | 稳定(v1) |
+| `repo-source` | 一个模型库来源，按 `container` 挂到某个容器下；容器缺失或未加载时，设置页照常列出、参数可改，但页面不渲染；可自带结果视图（见 7.2） | 是 | 稳定(v1) |
 | `app` | 预留，独立应用形态，本期不落地 | 预留 | 实验 |
 
-- 容器描述 `ContainerInfo`：`id`、`name`、`layout`、`loaded`、`error`；缺省 layout 为 `hub`。
-- 来源描述 `SourceInfo`：`id`、`name`、`kind`、`container`、`ui_mode`、`enabled`、`loaded`、`capable`、`offline`、`offline_msg`、`contributes`、`error`。
+- 容器描述 `ContainerInfo`：`id`、`name`、`layout`、`page`（是否自带页面）、`loaded`、`error`；缺省 layout 为 `hub`。
+- 来源描述 `SourceInfo`：`id`、`name`、`kind`、`container`、`ui_mode`、`enabled`、`loaded`、`capable`、`offline`、`offline_msg`、`contributes`、`view`、`error`。
 - `ui.mode=custom` 为实验：包可安装、配置可改，但本期不加载，来源/容器带未加载原因。
 - 容器与来源通过 `container` 字段按 id 关联；`ui.layout` 只决定容器页面用哪种渲染。
+
+### 7.1 容器自带页面
+
+清单字段 `page` 指向包内的一个 `.html` 片段（相对路径，≤512 KB）。平台把这段 HTML 挂进
+`/p/hub` 的挂载点，页面脚本照常调平台接口；取页面的接口是 `GET /api/hub/page?container=<id>`，
+返回 `{"id": ..., "page": "<html>"}`，容器未加载或没有页面时 404。
+
+页面里可用的接口就是 `http-api.md` 里的 `/api/hub/*`；平台另外给几个只读助手
+（`t` / `esc` / `fmtNum` / `relTime` / `capTags` / `famLabel`）。页面不直接连来源进程。
+
+### 7.2 来源自带视图
+
+来源包内放 `view/view.js`，定义 `renderItem(rep, group)` 返回一行结果主列的 HTML；
+平台从 `GET /api/hub/view/<id>/view.js` 取它，取不到就用容器缺省样式。
+`rep` 与 `group` 就是检索结果里的仓库对象与同族分组，视图只读不改。
 
 ## 8. 版本与兼容
 

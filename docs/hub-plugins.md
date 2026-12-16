@@ -75,7 +75,47 @@ unionstudio-hub-modelscope-1.0.0.zip
 - 页面归属与来源描述的完整字段见 [plugin-api.md](plugin-api.md) 第 7 节。
 
 来源与容器的当前状态由 `GET /api/hub/sources` 返回：`containers`（容器列表）、
-`sources`（来源列表，带 `loaded` / `capable` / `offline` / `error`）、`default`（默认来源）。
+`sources`（来源列表，带 `loaded` / `capable` / `offline` / `view` / `error`）、`default`（默认来源）。
+
+### 页面由容器提供
+
+仓库页的正文属于容器，不在平台代码里。容器包内带一份页面，清单里写：
+
+```json
+{ "id": "hub", "kind": "repo-container", "page": "page.html" }
+```
+
+- 页面是一段 HTML 片段，平台把它挂到 `/p/hub` 的挂载点里，随后照常 `data-i18n` 走当前语言。
+  换一个容器插件，这一页的版式就跟着换，平台不用改一行代码。
+- 页面上能调用的是平台给的那几个接口与助手（`/api/hub/*`、`t()`、`toast()` 等），
+  取数一律走接口，不直连来源。
+- 页面文件只认包内相对路径与 `.html`；超过 512 KB 不加载。没有 `page` 的容器用平台缺省布局。
+
+### 结果区由来源提供（可选）
+
+来源插件可以自带结果视图，让容器把结果行交给它画：
+
+```
+plugins/modelscope/
+├── plugin.json
+├── unionstudio-hub-modelscope.exe
+└── view/view.js
+```
+
+`view/view.js` 定义一个 `renderItem(rep, group)`，返回一行结果主列的 HTML；
+平台给的是只读助手 `esc` / `t` / `fmtNum` / `relTime` / `capTags` / `famLabel`。
+行外层的点击、选中态、发布方头像由容器负责。带视图的来源在 `/api/hub/sources` 里带 `view: true`，
+视图脚本从 `GET /api/hub/view/<id>/view.js` 取；没带视图的来源用容器缺省样式。
+
+### 两个插件怎么通信
+
+层次固定为「页面 → 平台 → 插件进程」：
+
+1. 容器页面在浏览器里跑，只调平台接口；
+2. 平台按 `source` 参数挑来源，把请求转成一次插件调用，走 stdin/stdout 帧（见 plugin-api.md）；
+3. 插件进程返回 JSON，平台回给页面，容器再用来源视图（如有）画出来。
+
+容器与来源之间没有直连通道：来源接触不到别的插件，也接触不到磁盘，下载和落盘都经平台。
 
 ## 参数与凭据
 

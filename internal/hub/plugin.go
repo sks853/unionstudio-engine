@@ -46,6 +46,8 @@ type PluginSpec struct {
 	UIMode    string
 	// Contributes 是清单里声明的插槽，原样交给界面；过滤在清单解析时已经做完。
 	Contributes []Contribution
+	// View 表示插件包里带了 view/view.js：容器页面会把结果交给它画。
+	View bool
 }
 
 // pluginReq 是写给插件的请求。
@@ -281,6 +283,7 @@ func (p *PluginSource) Info() SourceInfo {
 		OfflineMsg:  p.offlineMsg,
 		Error:       errMsg,
 		Contributes: contribs,
+		View:        enabled && p.spec.View,
 	}
 }
 
