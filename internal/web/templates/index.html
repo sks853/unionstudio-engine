@@ -2868,7 +2868,7 @@ function explainErr(err){
 
 async function refreshStatus(){
   try {
-    status = await api("/api/status");
+    status = await api("/api/engine/status");
     $("#verLine").textContent = "v" + status.version + (status.commit && status.commit!=="none" ? " · " + status.commit : "");
     $("#listenLine").textContent = status.listen || "";
     $("#sDirs").textContent = (status.model_dirs||[]).join(" · ") || t("未配置目录");
@@ -4175,7 +4175,7 @@ const rtState = { runtime_dirs: [] };
 let modelDirs = [];
 
 async function fetchConfig(){
-  cfgCache = await api("/api/config");
+  cfgCache = await api("/api/engine/config");
   return cfgCache;
 }
 
@@ -4195,7 +4195,7 @@ async function patchConfig(partial){
   Object.assign(body, partial);
   // plugins=keep：这次保存只管这些字段，插件列表由插件接口自己维护，
   // 页面里那份旧快照不能覆盖掉刚装好或刚移除的结果。
-  const j = await api("/api/config?plugins=keep", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const j = await api("/api/engine/config?plugins=keep", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
   cfgCache = null;
   return j;
 }
@@ -4609,7 +4609,7 @@ function rmRuntimeDir(i){ rtState.runtime_dirs.splice(i,1); renderRuntimeDirs();
 
 // 导出配置：文件里带产品名、版本、提交号、构建时间与配置结构版本，
 // 换机器或升级后导入前，先看 _export 这几项就知道能不能直接用。
-function exportCfg(){ location.href = "/api/config/export"; }
+function exportCfg(){ location.href = "/api/engine/config/export"; }
 
 // 设置页显示「当前版本 · 配置结构版本」，和导出文件里的 _export 对得上。
 
@@ -4625,7 +4625,7 @@ async function importCfg(input){
   try { JSON.parse(text); } catch(e){ toast(t("文件不是合法 JSON"), "err"); return; }
   let j;
   try {
-    j = await api("/api/config/import?dry=1", {method:"POST", headers:{"Content-Type":"application/json"}, body:text});
+    j = await api("/api/engine/config/import?dry=1", {method:"POST", headers:{"Content-Type":"application/json"}, body:text});
   } catch(e){ toast(e.message, "err"); return; }
   showImportPreview(f.name, text, j);
 }
@@ -4678,7 +4678,7 @@ async function applyImportCfg(btn){
   if(!pendingImport) return;
   if(btn){ btn.disabled = true; btn.textContent = t("正在应用…"); }
   try {
-    const j = await api("/api/config/import", {method:"POST", headers:{"Content-Type":"application/json"}, body:pendingImport});
+    const j = await api("/api/engine/config/import", {method:"POST", headers:{"Content-Type":"application/json"}, body:pendingImport});
     closeModal();
     pendingImport = null;
     toast(j.notice || t("导入成功"), j.notice ? "warn" : "ok");

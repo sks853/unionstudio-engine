@@ -245,57 +245,79 @@ func (s *Server) AdoptRuntimes(list []engine.Runtime) {
 	s.mgr.SetRuntime(engine.Runtime{})
 }
 
-// Handler 返回完整的路由表。
+// routeDef 是一条接口定义。方法单独存一个字段，
+// 独立运行时拼成 "GET /api/x"，挂到内核时分别填 Route.Method / Route.Pattern。
+type routeDef struct {
+	method  string
+	pattern string
+	h       http.HandlerFunc
+}
+
+// routeDefs 是接口表的唯一来源：独立运行与内核挂载都从这里取。
+//
+// 与内核同名的三条（status / config / downloads）改用 /api/engine 前缀：
+// 内核自己也占着 /api/status、/api/config、/api/downloads，挂在同一个 mux 上
+// 会直接 panic（重复注册），前缀也让「这是引擎的接口」一眼可辨。
+func (s *Server) routeDefs() []routeDef {
+	return []routeDef{
+		{http.MethodGet, "/api/engine/status", s.handleStatus},
+		{http.MethodGet, "/api/models", s.handleModels},
+		{http.MethodGet, "/api/models/one", s.handleModelOne},
+		{http.MethodGet, "/api/models/detail", s.handleModelDetail},
+		{http.MethodGet, "/api/models/params", s.handleModelParams},
+		{http.MethodPost, "/api/models/params", s.handleSaveModelParams},
+		{http.MethodGet, "/api/models/favorites", s.handleFavorites},
+		{http.MethodPost, "/api/models/favorites", s.handleSetFavorite},
+		{http.MethodGet, "/api/runtimes", s.handleRuntimes},
+		{http.MethodPost, "/api/runtimes/select", s.handleRuntimeSelect},
+		{http.MethodGet, "/api/instances", s.handleInstances},
+		{http.MethodPost, "/api/instances", s.handleLoad},
+		{http.MethodPost, "/api/instances/batch", s.handleBatch},
+		{http.MethodDelete, "/api/instances/{id}", s.handleRemove},
+		{http.MethodGet, "/api/instances/{id}/logs", s.handleLogs},
+		{http.MethodGet, "/api/hub/sources", s.handleHubSources},
+		{http.MethodGet, "/api/hub/plugins", s.handlePluginsList},
+		{http.MethodPost, "/api/hub/plugins/install", s.handlePluginInstall},
+		{http.MethodDelete, "/api/hub/plugins/{id}", s.handlePluginRemove},
+		{http.MethodPost, "/api/hub/plugins/{id}/config", s.handlePluginConfig},
+		{http.MethodPost, "/api/hub/plugins/{id}/toggle", s.handlePluginToggle},
+		{http.MethodPost, "/api/hub/plugins/{id}/op", s.handlePluginOp},
+		{http.MethodGet, "/api/hub/search", s.handleHubSearch},
+		{http.MethodGet, "/api/hub/logo", s.handleHubLogo},
+		{http.MethodGet, "/api/hub/siblings", s.handleHubSiblings},
+		{http.MethodGet, "/api/hub/detail", s.handleHubDetail},
+		{http.MethodGet, "/api/hub/files", s.handleHubFiles},
+		{http.MethodGet, "/api/hub/downloads", s.handleDownloads},
+		{http.MethodPost, "/api/hub/downloads", s.handleDownloadStart},
+		{http.MethodPost, "/api/hub/downloads/{id}/cancel", s.handleDownloadCancel},
+		{http.MethodPost, "/api/hub/downloads/{id}/delete", s.handleDownloadDelete},
+		{http.MethodDelete, "/api/hub/downloads", s.handleDownloadClean},
+		{http.MethodGet, "/api/engine/config", s.handleGetConfig},
+		{http.MethodPost, "/api/engine/config", s.handlePostConfig},
+		{http.MethodGet, "/api/engine/config/export", s.handleExportConfig},
+		{http.MethodPost, "/api/engine/config/import", s.handleImportConfig},
+		{http.MethodPost, "/api/dialog/folder", s.handlePickFolder},
+		// OpenAI 兼容入口：服务由 USE 自己常驻提供，模型必须先在界面或 API 加载。
+		{http.MethodGet, "/v1/models", s.handleV1Models},
+		{http.MethodGet, "/v1/models/{id}", s.handleV1Model},
+		{http.MethodPost, "/v1/chat/completions", s.handleV1Proxy},
+		{http.MethodPost, "/v1/completions", s.handleV1Proxy},
+		{http.MethodPost, "/v1/embeddings", s.handleV1Proxy},
+		// 探活：客户端和脚本常打这里确认"入口活着"，与有没有加载模型无关。
+		{http.MethodGet, "/health", s.handleV1Health},
+	}
+}
+
+// Handler 返回独立运行时的完整路由表（含内嵌页面）。
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/status", s.handleStatus)
-	mux.HandleFunc("GET /api/models", s.handleModels)
-	mux.HandleFunc("GET /api/models/one", s.handleModelOne)
-	mux.HandleFunc("GET /api/models/detail", s.handleModelDetail)
-	mux.HandleFunc("GET /api/models/params", s.handleModelParams)
-	mux.HandleFunc("POST /api/models/params", s.handleSaveModelParams)
-	mux.HandleFunc("GET /api/models/favorites", s.handleFavorites)
-	mux.HandleFunc("POST /api/models/favorites", s.handleSetFavorite)
-	mux.HandleFunc("GET /api/runtimes", s.handleRuntimes)
-	mux.HandleFunc("POST /api/runtimes/select", s.handleRuntimeSelect)
-	mux.HandleFunc("GET /api/instances", s.handleInstances)
-	mux.HandleFunc("POST /api/instances", s.handleLoad)
-	mux.HandleFunc("POST /api/instances/batch", s.handleBatch)
-	mux.HandleFunc("DELETE /api/instances/{id}", s.handleRemove)
-	mux.HandleFunc("GET /api/instances/{id}/logs", s.handleLogs)
-	mux.HandleFunc("GET /api/hub/sources", s.handleHubSources)
-	mux.HandleFunc("GET /api/hub/plugins", s.handlePluginsList)
-	mux.HandleFunc("POST /api/hub/plugins/install", s.handlePluginInstall)
-	mux.HandleFunc("DELETE /api/hub/plugins/{id}", s.handlePluginRemove)
-	mux.HandleFunc("POST /api/hub/plugins/{id}/config", s.handlePluginConfig)
-	mux.HandleFunc("POST /api/hub/plugins/{id}/toggle", s.handlePluginToggle)
-	mux.HandleFunc("POST /api/hub/plugins/{id}/op", s.handlePluginOp)
-	mux.HandleFunc("GET /api/hub/search", s.handleHubSearch)
-	mux.HandleFunc("GET /api/hub/logo", s.handleHubLogo)
-	mux.HandleFunc("GET /api/hub/siblings", s.handleHubSiblings)
-	mux.HandleFunc("GET /api/hub/detail", s.handleHubDetail)
-	mux.HandleFunc("GET /api/hub/files", s.handleHubFiles)
-	mux.HandleFunc("GET /api/hub/downloads", s.handleDownloads)
-	mux.HandleFunc("POST /api/hub/downloads", s.handleDownloadStart)
-	mux.HandleFunc("POST /api/hub/downloads/{id}/cancel", s.handleDownloadCancel)
-	mux.HandleFunc("POST /api/hub/downloads/{id}/delete", s.handleDownloadDelete)
-	mux.HandleFunc("DELETE /api/hub/downloads", s.handleDownloadClean)
-	mux.HandleFunc("GET /api/config", s.handleGetConfig)
-	mux.HandleFunc("POST /api/config", s.handlePostConfig)
-	mux.HandleFunc("GET /api/config/export", s.handleExportConfig)
-	mux.HandleFunc("POST /api/config/import", s.handleImportConfig)
-	mux.HandleFunc("POST /api/dialog/folder", s.handlePickFolder)
-	// OpenAI 兼容入口：服务由 USE 自己常驻提供，模型必须先在界面或 API 加载。
-	mux.HandleFunc("GET /v1/models", s.handleV1Models)
-	mux.HandleFunc("GET /v1/models/{id}", s.handleV1Model)
-	mux.HandleFunc("POST /v1/chat/completions", s.handleV1Proxy)
-	mux.HandleFunc("POST /v1/completions", s.handleV1Proxy)
-	mux.HandleFunc("POST /v1/embeddings", s.handleV1Proxy)
-	// 探活：客户端和脚本常打这里确认"入口活着"，与有没有加载模型无关。
-	mux.HandleFunc("GET /health", s.handleV1Health)
+	for _, d := range s.routeDefs() {
+		mux.HandleFunc(d.method+" "+d.pattern, d.h)
+	}
 	mux.HandleFunc("GET /", s.handleIndex)
 	return withCORS(mux)
 }
+
 
 // withCORS 让浏览器里的网页直接调这个本地入口。
 //
