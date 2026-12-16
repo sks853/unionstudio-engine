@@ -1,6 +1,6 @@
 # 插件协议（插件作者契约）
 
-本文档是插件与 USE（UnionStudioEngine）之间的唯一协议契约。帧格式、错误码、宿主能力、
+本文档是插件与 USE（UnionStudioEngine）之间的唯一协议契约。帧格式、错误码、平台能力、
 能力协商、版本兼容以本文为准；仓库打包、安装、界面归属等入门内容见 [hub-plugins.md](hub-plugins.md)。
 
 ## 稳定性标注
@@ -35,7 +35,7 @@
 | `args` | 否 | string[] | 启动参数，原样传给进程，空项丢弃 | 稳定(v1) |
 | `timeout_sec` | 否 | int | 单次调用超时（秒）；缺省 30，夹到 1–600 | 稳定(v1) |
 | `capabilities` | 否 | string[] | 插件声明的能力名，见第 6 节 | 稳定(v1) |
-| `config` | 否 | Field[] | 需要用户填写的参数面板，见 1.3 | 稳定(v1) |
+| `config` | 否 | Field[] | 插件需要的参数面板，见 1.3 | 稳定(v1) |
 | `contributes` | 否 | Contribution[] | 往平台已有页面插的块（插槽 v1），见 1.3.1 | 稳定(v1) |
 
 ### 1.3 `config` 参数项（Field）
@@ -84,7 +84,7 @@
 ### 2.2 call（一次一个进程）
 
 - 平台每发起一次操作就新起一个进程：stdin 写一行请求，stdout 读行，进程退出即结束。
-- 整次调用（含插件发起的全部宿主调用）共用一个 deadline；反复调宿主不能续期。
+- 整次调用（含插件发起的全部平台回调）共用一个 deadline；反复调平台不能续期。
 - 进程回收：拿到最终响应后关闭 stdin；进程 2 秒内未退出则强杀。
 - 稳定性：冻结（进程模型与管道语义）。
 
@@ -129,21 +129,21 @@
 ### 3.3 帧判定与输出上限
 
 - **最终响应判定**：一行带 `ok` 字段即最终响应；旧写法（只有 `error`、没有 `ok`）也认，但该行带 `level` / `time` / `ts` / `msg` 任一日志特征键时按日志行跳过。
-- 带非空 `host` 字段的行是宿主调用帧，不是响应（见第 4 节）。
+- 带非空 `host` 字段的行是平台回调帧，不是响应（见第 4 节）。
 - 单行上限 16 MB；单次调用 stdout 总量上限 64 MB；stderr 只保留前 64 KB。
 - 日志写到 stderr；混进 stdout 的非结果行会被跳过，但可能触发「输出的不是合法 JSON」类失败。
 - 请求/响应均为 UTF-8 单个 JSON 对象，不带 BOM。
 - 稳定性：冻结（行协议与上限）。
 
-### 3.4 宿主调用帧（插件 → 平台，stdout 一行）
+### 3.4 平台回调帧（插件 → 平台，stdout 一行）
 
 | 帧 | 字段 | 说明 | 稳定性 |
 | --- | --- | --- | --- |
-| `HostFrame`（请求） | `v` | 宿主协议版本，当前为 `1` | 冻结 |
+| `HostFrame`（请求） | `v` | 平台协议版本，当前为 `1` | 冻结 |
 | | `id` | 调用标识，由插件侧自增（`h1`、`h2`…） | 冻结 |
-| | `host` | 宿主方法名，见第 4 节白名单 | 冻结 |
+| | `host` | 平台方法名，见第 4 节白名单 | 冻结 |
 | | `params` | 方法参数对象，可省略 | 冻结 |
-| `HostReply`（回复） | `v` | 宿主协议版本 | 冻结 |
+| `HostReply`（回复） | `v` | 平台协议版本 | 冻结 |
 | | `id` | 与请求帧 `id` 匹配 | 冻结 |
 | | `ok` | 成功 `true` | 冻结 |
 | | `result` | 方法结果，结构见第 4 节 | 冻结 |
@@ -163,9 +163,9 @@
 
 **Job**（下载任务状态）：`id`、`source`、`repo`、`file`、`dest`、`done`、`total`、`state`（`running` / `done` / `failed` / `canceled`）、`err`、`started_at`、`sha256`。
 
-## 4. 宿主能力白名单
+## 4. 平台能力白名单
 
-不在白名单内的方法一律回 `UNSUPPORTED`，不能当成参数错误或内部错误。来源由宿主注入为「当前插件」，插件指定不了别的来源；任务只能查到、取消到自己发起的。
+不在白名单内的方法一律回 `UNSUPPORTED`，不能当成参数错误或内部错误。来源由平台注入为「当前插件」，插件指定不了别的来源；任务只能查到、取消到自己发起的。
 
 | 方法 | params | result | 边界与语义 | 稳定性 |
 | --- | --- | --- | --- | --- |
@@ -173,7 +173,7 @@
 | `download.status` | `{ "id": "<job>" }` | Job 快照 | 只能查本插件发起的任务；不存在或属别家任务回 `NOT_FOUND` | 稳定(v1) |
 | `download.list` | 无 | `{ "jobs": Job[] }` | 只列本插件发起的任务 | 稳定(v1) |
 | `download.cancel` | `{ "id": "<job>" }` | `{}` | 只能取消本插件发起的任务；任务不存在回 `NOT_FOUND` | 稳定(v1) |
-| `log.write` | `level`、`msg`、`fields?` | `{}` | `msg` 必填；级别收敛为 `debug` / `warn` / `error` / `info`；字段名属凭据（`token` / `key` / `apikey` / `secret` / `password` / `passwd` / `credential` / `auth`）的值由宿主统一打码，插件无需自行处理 | 稳定(v1) |
+| `log.write` | `level`、`msg`、`fields?` | `{}` | `msg` 必填；级别收敛为 `debug` / `warn` / `error` / `info`；字段名属凭据（`token` / `key` / `apikey` / `secret` / `password` / `passwd` / `credential` / `auth`）的值由平台统一打码，插件无需自行处理 | 稳定(v1) |
 | `notify` | `level`、`text` | `{}` | `text` 必填；每插件每分钟 10 条，超限回 `RATE_LIMITED`（带 `retry_after`） | 稳定(v1) |
 | `progress.report` | `phase`、`done`、`total` | `{}` | `phase` 留空按 `working`；`total` 为 0 表示总量未知，只报 `done` | 稳定(v1) |
 | `config.get` | 无 | `map[string]string` | 只返回本插件自己声明过的配置项，读不到别家的 | 稳定(v1) |
@@ -187,8 +187,8 @@
 | --- | --- | --- | --- | --- | --- |
 | `UNSUPPORTED` | 方法不在白名单，或能力未声明 | 否 | 否 | 否 | 仅本次调用 |
 | `BAD_PARAMS` | 参数缺失、类型非法、路径越界等 | 否 | 否 | 否 | 仅本次调用 |
-| `AUTH_REQUIRED` | 凭据缺失（预留） | 否 | 引导用户填写令牌 | 否 | 仅本次调用；本期宿主通道尚未产生此码 |
-| `AUTH_EXPIRED` | 凭据过期（预留） | 否 | 引导用户重新填写令牌 | 否 | 仅本次调用；本期宿主通道尚未产生此码 |
+| `AUTH_REQUIRED` | 凭据缺失（预留） | 否 | 引导填写令牌 | 否 | 仅本次调用；本期平台通道尚未产生此码 |
+| `AUTH_EXPIRED` | 凭据过期（预留） | 否 | 引导重新填写令牌 | 否 | 仅本次调用；本期平台通道尚未产生此码 |
 | `RATE_LIMITED` | 触发频率限制；`retry_after` 为需等待秒数 | 是（`retry=true`） | 否 | 否 | 仅本次调用，按 `retry_after` 退避 |
 | `NOT_FOUND` | 任务、配置键等不存在 | 否 | 否 | 否 | 仅本次调用 |
 | `UPSTREAM` | 上游社区临时失败（预留） | 是（`retry=true`） | 否 | 否 | 仅本次调用 |
@@ -198,7 +198,7 @@
 补充规则：
 
 - `HostError` 结构为 `{ "code", "message", "retry", "retry_after"? }`；`retry_after` 只在 `RATE_LIMITED` 出现，单位秒。
-- **离线标记不由宿主错误码产生**：来源是否离线看插件最终响应的 `offline` 字段。`offline=true` 时平台记一次网络失败，来源进入 20 秒冷却并带离线原因；普通业务错误（仓库不存在、无权限、文件未找到）不要置 `offline`。
+- **离线标记不由平台错误码产生**：来源是否离线看插件最终响应的 `offline` 字段。`offline=true` 时平台记一次网络失败，来源进入 20 秒冷却并带离线原因；普通业务错误（仓库不存在、无权限、文件未找到）不要置 `offline`。
 - 成功一次即清掉离线冷却。
 - 稳定性：冻结（错误码集合与结构）。
 
@@ -217,7 +217,7 @@
 
 ### 6.3 自定义动作 HTTP 入口
 
-`POST /api/hub/plugins/{id}/op`，请求体 `{"op":"<动作名>", …其余字段原样作为 args 传给插件}`。来源归属由宿主注入，插件不能指定别的来源。
+`POST /api/hub/plugins/{id}/op`，请求体 `{"op":"<动作名>", …其余字段原样作为 args 传给插件}`。来源归属由平台注入，插件不能指定别的来源。
 
 成功 `200 {"ok":true,"data":<插件返回的 data>}`；插件未返回 `data` 时，响应里的 `data` 字段退回本次完整响应体。`400`：`op` 为空 / 未声明能力 / 请求体非法 JSON；`404`：无此插件；`409`：未加载（带原因）；`501`：不接受自定义动作；`502`：执行失败。
 
@@ -226,7 +226,7 @@
 ### 6.4 `bulk`（全部下载，示例自定义动作）
 
 - args：`{ "repo": "<组织/模型>", "files"?: ["<文件路径>", …] }`；`files` 省略表示仓库全部文件。
-- 逐个文件调宿主 `download.enqueue`；单个文件失败不影响其余。
+- 逐个文件调平台 `download.enqueue`；单个文件失败不影响其余。
 - `data`：
 
 ```json
@@ -254,7 +254,7 @@
 
 ## 8. 版本与兼容
 
-- 插件协议版本：请求帧 `v`，当前 `pluginProtocol = 1`；宿主调用帧 `v`，当前 `HostProtocol = 1`，两者各记各的。
+- 插件协议版本：请求帧 `v`，当前 `pluginProtocol = 1`；平台回调帧 `v`，当前 `HostProtocol = 1`，两者各记各的。
 - 协议主版本不兼容即拒绝；在同一主版本内新增可选字段不算破坏。
 - 冻结清单：帧格式、错误码、`search` / `files` / `resolve`、`download.enqueue`。
 - 实验清单：serve 常驻进程、`ui.mode=custom`、`app` 形态。
@@ -277,7 +277,7 @@ func main() {
 }
 ```
 
-需要调宿主的来源实现 `HostCarrier`（`SetHostClient(*hub.HostClient)`）；带自定义动作的来源实现 `OpHandler`（`HandleOp`）与 `OpCapper`（`OpCaps`）。
+需要调平台的来源实现 `HostCarrier`（`SetHostClient(*hub.HostClient)`）；带自定义动作的来源实现 `OpHandler`（`HandleOp`）与 `OpCapper`（`OpCaps`）。
 
 ### 9.2 最小 JSON 交互
 
